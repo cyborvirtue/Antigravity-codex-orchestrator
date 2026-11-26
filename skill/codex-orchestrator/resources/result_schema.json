@@ -1,0 +1,47 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "summary",
+    "changed_files",
+    "verification",
+    "blockers"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "partial",
+        "blocked"
+      ],
+      "description": "Overall outcome of this execution round."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Concise summary of what was implemented or investigated."
+    },
+    "changed_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Relative paths of files modified, created, or deleted."
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Tests, builds, or checks executed along with pass/fail outcomes."
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Remaining issues, ambiguities, or failed checks requiring review."
+    }
+  }
+}

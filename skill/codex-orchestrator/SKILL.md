@@ -1,0 +1,141 @@
+---
+name: codex-orchestrator
+description: >-
+  Dispatches coding or research tasks to local OpenAI Codex CLI/App, monitors
+  progress on a user-configurable interval (default 20 minutes) via native
+  event-driven timers without polling, automatically receives completion
+  results, reads existing codex://threads/<uuid> sessions, independently
+  reviews diffs/tests, and manages bounded rework rounds. Use when the user
+  asks to assign work to Codex, monitor a running Codex task, read a Codex
+  thread link, review Codex output, or coordinate Antigravity/Gemini with Codex.
+---
+
+# Codex Orchestrator
+
+Coordinate an orchestrator agent (planning, watchdog monitoring, independent review) with local OpenAI Codex (execution) using zero-polling event-driven wakeups.
+
+- Helper script: [codex_orchestrator.py](./scripts/codex_orchestrator.py)
+- Optional structured output schema: [result_schema.json](./resources/result_schema.json)
+- Default state directory: `~/.gemini/antigravity/codex-runs/<task_id>/` (override via `CODEX_ORCH_STATE_DIR`; keeps target repositories git-clean).
+
+Resolve the script path relative to this skill directory (e.g. `~/.gemini/config/skills/codex-orchestrator/scripts/codex_orchestrator.py` for global Antigravity installs, or `.agents/skills/codex-orchestrator/scripts/codex_orchestrator.py` for workspace installs).
+
+---
+
+## 1. Defaults & User-Configurable Options
+
+Respect any preference the user states when dispatching. When omitted, apply these defaults without unnecessary back-and-forth:
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `check_interval` | **20 minutes** (`1200s`) | Any user-requested interval (e.g., `10m`, `15m`, `30m`). |
+| `notify_policy` | **User decides; default `always`** | `always` = concise 2-4 line progress check every interval; `only-on-issue` = stay silent while healthy and notify only on anomalies or completion. |
+| `max_rounds` | **3** | Hard cap on automatic review -> rework iterations. |
+| `on_stuck` | **`notify`** | Report stall/loop evidence and wait for user decision; switch to `auto-recover` only if the user explicitly opts in (max 1 automatic kill + corrective resume). |
+| `mode` | **`exec`** | Use `queue` when the user wants live visibility inside **Codex Desktop App & Codex CLI** on an existing interactive thread. |
+| `sandbox` | **`workspace-write`** | Use `read-only` for investigation-only tasks. |
+
+---
+
+## 2. Reading Threads & Choosing Execution Mode
+
+All subcommands accept a bare thread UUID, a session name, or a Codex App deeplink (`codex://threads/<uuid>`).
+
+### A. Quick-read an existing Codex thread (`read-thread`)
+Whenever the user pastes a `codex://threads/<uuid>` link or thread ID and asks to read, summarize, inspect, or pick up from that session:
+```bash
+python3 <SKILL_DIR>/scripts/codex_orchestrator.py read-thread "<thread_id_or_codex_url>" \
+  --last-messages 12 --max-chars 1500
+```
+Use `--last-messages 0 --max-chars 0` only when full untruncated history is needed, and `--include-tools` when tool-call traces matter.
+
+### B. `exec` mode (default, highest reliability)
+- Runs `codex exec` / `codex exec resume` via `exec-run`.
+- Deterministic exit codes, guaranteed completion wakeup, optional `--worktree` isolation and `--schema` structured output.
+- **Visibility**: Persisted under `~/.codex/sessions/`. Immediately visible and resumable in **Codex CLI** via `codex resume <thread_id>` or `codex resume --include-non-interactive`. Does not live-stream in the Codex Desktop App sidebar while running because `codex exec` runs outside the shared `app-server` daemon with `source=exec`.
+
+### C. `queue` mode (Codex App + CLI live visibility)
+- Runs `codex queue --thread <thread_id> --message ... --resume` via `queue-run`, then blocks on macOS `kqueue` (with portable fallback) watching the thread's rollout JSONL until `event_msg: task_complete` — **zero polling and no reliance on LLM callback scripts**.
+- **Visibility**: Runs inside a native `vscode`/`cli` thread on the shared daemon, so progress and history appear live in **both Codex Desktop App and Codex CLI** (`codex agents` / `codex resume`).
+- **Requirement**: Needs an existing App/CLI `thread_id` (or `codex://threads/<uuid>`). If none is supplied, run `list-threads --cwd <repo>` and ask the user to pick or open a thread in Codex App/CLI.
+
+---
+
+## 3. Standard Orchestration Workflow
+
+### Step 1: Prepare & Dispatch (Background, Zero-Polling)
+
+1. Confirm target `<repo_dir>` (do not guess if ambiguous).
+2. Draft a clear, bounded prompt containing:
+   - Concrete objective and acceptance criteria
+   - Allowed files/directories and explicit out-of-scope boundaries
+   - Exact verification commands Codex must run before finishing
+   - Concise report expectations (changes made, verification results, remaining risks)
+3. Write the prompt to a temporary prompt file or pass via `--prompt-file`, then launch the wrapper in the background via `run_command` with `WaitMsBeforeAsync: 500`:
+
+**`exec` mode:**
+```bash
+python3 <SKILL_DIR>/scripts/codex_orchestrator.py exec-run \
+  --repo "<repo_dir>" \
+  --prompt-file "<prompt_file>" \
+  --check-interval <interval_min> \
+  --notify-policy <always|only-on-issue> \
+  --on-stuck <notify|auto-recover> \
+  --max-rounds <max_rounds> \
+  --sandbox <workspace-write|read-only>
+```
+*(Add `--worktree` for Git worktree isolation, `--schema <SKILL_DIR>/resources/result_schema.json` for strict JSON output, or `--thread-id <id> --task-id <task_id>` for rework rounds.)*
+
+**`queue` mode (App + CLI live-visible):**
+```bash
+python3 <SKILL_DIR>/scripts/codex_orchestrator.py queue-run \
+  --thread-id "<thread_id_or_codex_url>" \
+  --repo "<repo_dir>" \
+  --prompt-file "<prompt_file>" \
+  --check-interval <interval_min> \
+  --notify-policy <always|only-on-issue> \
+  --on-stuck <notify|auto-recover> \
+  --max-rounds <max_rounds>
+```
+
+4. Capture the returned background `TaskId` and immediately arm a one-shot watchdog timer via `schedule`:
+   - `DurationSeconds`: `<interval_min * 60>` (default `1200`)
+   - `TimerCondition`: `"<background_task_id>"` (auto-cancels immediately if Codex finishes early)
+   - `Prompt`: `"Codex watchdog check for task <orch_task_id> (background task <background_task_id>). Run codex_orchestrator.py inspect --task-id <orch_task_id>, evaluate health, and follow codex-orchestrator rules."`
+5. Inform the user concisely that the task was dispatched (mode, repo, `check_interval`, `notify_policy`) and **stop calling tools** to wait reactively. Never run `sleep` loops.
+
+---
+
+### Step 2: Periodic Watchdog Inspection (When Timer Fires)
+
+When the `schedule` timer wakes you:
+
+1. Run:
+   ```bash
+   python3 <SKILL_DIR>/scripts/codex_orchestrator.py inspect --task-id "<orch_task_id>"
+   ```
+2. Act on `health`:
+   - **`HEALTHY` or `LONG_RUNNING`**:
+     - Re-arm the next one-shot timer via `schedule` (`DurationSeconds: <interval_min * 60>`, `TimerCondition: "<background_task_id>"`).
+     - If `notify_policy == always`: send a 2-4 line progress update (round, latest action, changed file count, next check time) and stop calling tools.
+     - If `notify_policy == only-on-issue`: keep output minimal and stop calling tools.
+   - **`STUCK_OR_IDLE`, `LOOPING_ERROR`, `DEAD_PROCESS`, or `WATCHER_STOPPED`**:
+     - Check recent events and git status (note if Codex may be waiting on a manual approval prompt in `queue` mode).
+     - If `on_stuck == notify` (default): report concrete evidence and ask the user whether to wait, kill & resume with corrective guidance, or abort.
+     - If `on_stuck == auto-recover` (max 1 automatic recovery per round): terminate the stalled background task via `manage_task(kill)`, diagnose from logs, launch one corrective follow-up round with `--thread-id <thread_id>`, and re-arm the watchdog. Escalate to the user if it stalls again.
+
+---
+
+### Step 3: Auto-Receive & Independent Review (When Background Task Exits)
+
+When the background `run_command` exits, the system wakes you automatically:
+
+1. Check `manage_task(list)` and cancel any stray timer if one remains.
+2. Read the JSON summary printed by `codex_orchestrator.py` and the full `<run_dir>/last_msg_r<round>.md`.
+3. Perform **independent verification** — never rely solely on Codex's self-report:
+   - Inspect `git -C "<repo_dir>" diff` for correctness, readability, scope discipline, and edge cases.
+   - Re-run key tests, linters, or build checks when practical.
+4. Decide the next action:
+   - **Pass**: Deliver a concise review report (summary of changes, verified checks, remaining caveats, and `codex resume <thread_id>` for manual takeover).
+   - **Needs fixes and `round < max_rounds`**: Write targeted, actionable feedback (files, concrete defects, expected behavior, required checks), launch the next round (`--task-id <orch_task_id> --thread-id <thread_id>`), and re-arm the watchdog.
+   - **Reached `max_rounds` or requirement ambiguity**: Stop the loop and hand off the diff, test status, and decision points to the user.
