@@ -307,7 +307,7 @@ class TestCodexOrchestrator(unittest.TestCase):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as resp:
                     html = resp.read().decode("utf-8")
                     self.assertEqual(resp.status, 200)
-                    self.assertIn("Codex Orchestrator", html)
+                    self.assertIn("Antigravity-codex orchestrator", html)
 
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs") as resp:
                     runs = json.loads(resp.read().decode("utf-8"))
