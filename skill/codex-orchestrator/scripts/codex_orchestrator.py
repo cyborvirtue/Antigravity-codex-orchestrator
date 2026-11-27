@@ -220,7 +220,7 @@ def lookup_thread_in_db(thread_id: str, codex_home: Optional[Path] = None) -> Op
         cur = conn.execute(
             """
             SELECT id, rollout_path, created_at, updated_at, source, cwd, title,
-                   name, archived, model, sandbox_policy, approval_mode
+                   name, archived, model, reasoning_effort, sandbox_policy, approval_mode
             FROM threads
             WHERE id = ? OR name = ?
             ORDER BY updated_at DESC
@@ -254,6 +254,38 @@ def find_rollout_path(thread_id: str, codex_home: Optional[Path] = None) -> Opti
     return None
 
 
+def format_model_label(model: Optional[str], effort: Optional[str], fallback: str = "Codex") -> str:
+    m = (model or "").strip()
+    e = (effort or "").strip()
+    if m and e:
+        return f"{m} · {e}"
+    if m:
+        return m
+    return fallback
+
+
+def parse_codex_stderr_header(stderr_path: Path) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Extract (model, reasoning_effort, session_id) from codex exec stderr banner."""
+    if not stderr_path.exists():
+        return None, None, None
+    model = None
+    effort = None
+    sid = None
+    try:
+        lines = stderr_path.read_text(encoding="utf-8", errors="replace").split("\n")[:40]
+    except OSError:
+        return None, None, None
+    for ln in lines:
+        low = ln.strip().lower()
+        if low.startswith("model:"):
+            model = ln.split(":", 1)[1].strip() or model
+        elif low.startswith("reasoning effort:"):
+            effort = ln.split(":", 1)[1].strip() or effort
+        elif low.startswith("session id:"):
+            sid = ln.split(":", 1)[1].strip() or sid
+    return model, effort, sid
+
+
 def load_or_init_meta(
     run_dir: Path,
     *,
@@ -267,6 +299,8 @@ def load_or_init_meta(
     prompt_text: str,
     sandbox: Optional[str] = None,
     model: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
+    orchestrator_label: Optional[str] = None,
     worktree: bool = False,
     thread_id: Optional[str] = None,
     explicit_round: Optional[int] = None,
@@ -305,6 +339,13 @@ def load_or_init_meta(
             "on_stuck": on_stuck,
             "sandbox": sandbox or meta.get("sandbox"),
             "model": model or meta.get("model"),
+            "reasoning_effort": reasoning_effort or meta.get("reasoning_effort"),
+            "orchestrator_label": (
+                orchestrator_label
+                or meta.get("orchestrator_label")
+                or os.environ.get("CODEX_ORCH_CALLER_LABEL")
+                or "Gemini"
+            ),
             "worktree": worktree or bool(meta.get("worktree", False)),
             "thread_id": thread_id or meta.get("thread_id"),
             "prompt_preview": meta.get("prompt_preview") or preview,
@@ -563,6 +604,7 @@ def cmd_exec_run(args: argparse.Namespace) -> int:
             prompt_text=prompt_text,
             sandbox=args.sandbox,
             model=args.model,
+            orchestrator_label=args.orchestrator_label,
             worktree=args.worktree,
             thread_id=normalized_tid,
             explicit_round=args.round,
@@ -655,11 +697,18 @@ def cmd_exec_run(args: argparse.Namespace) -> int:
             rc = proc.wait()
 
         finished_at = utc_now_iso()
-        if not meta.get("thread_id") and stderr_path.exists():
-            for ln in stderr_path.read_text(encoding="utf-8", errors="replace").split("\n"):
-                if ln.lower().startswith("session id:"):
-                    meta["thread_id"] = ln.split(":", 1)[1].strip()
-                    break
+        hdr_model, hdr_effort, hdr_sid = parse_codex_stderr_header(stderr_path)
+        if not meta.get("thread_id") and hdr_sid:
+            meta["thread_id"] = hdr_sid
+        if hdr_model and not meta.get("model"):
+            meta["model"] = hdr_model
+        if hdr_effort and not meta.get("reasoning_effort"):
+            meta["reasoning_effort"] = hdr_effort
+        if meta.get("thread_id") and (not meta.get("model") or not meta.get("reasoning_effort")):
+            tinfo = lookup_thread_in_db(str(meta["thread_id"]))
+            if tinfo:
+                meta["model"] = meta.get("model") or tinfo.get("model")
+                meta["reasoning_effort"] = meta.get("reasoning_effort") or tinfo.get("reasoning_effort")
 
         status = "terminated" if terminated else ("completed" if rc == 0 else "failed")
         last_msg = last_msg_path.read_text(encoding="utf-8", errors="replace") if last_msg_path.exists() else ""
@@ -904,6 +953,9 @@ def cmd_queue_run(args: argparse.Namespace) -> int:
             notify_policy=args.notify_policy,
             on_stuck=args.on_stuck,
             prompt_text=prompt_text,
+            model=thread_info.get("model") if thread_info else None,
+            reasoning_effort=thread_info.get("reasoning_effort") if thread_info else None,
+            orchestrator_label=args.orchestrator_label,
             thread_id=thread_id,
             explicit_round=args.round,
         )
@@ -1472,6 +1524,10 @@ def build_parser() -> argparse.ArgumentParser:
         default="workspace-write",
     )
     p_ex.add_argument("--model", help="Optional model override.")
+    p_ex.add_argument(
+        "--orchestrator-label",
+        help="Human-readable caller model + tier shown in dashboard (e.g. 'Gemini 4 Neon · High').",
+    )
     p_ex.add_argument("--worktree", action="store_true", help="Run in a managed Git worktree.")
     p_ex.add_argument("--approve-for-me", action="store_true")
     p_ex.add_argument("--skip-git-repo-check", action="store_true")
@@ -1496,6 +1552,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_q.add_argument("--check-interval", type=int, default=20)
     p_q.add_argument("--notify-policy", choices=["always", "only-on-issue"], default="always")
     p_q.add_argument("--on-stuck", choices=["notify", "auto-recover"], default="notify")
+    p_q.add_argument(
+        "--orchestrator-label",
+        help="Human-readable caller model + tier shown in dashboard (e.g. 'Gemini 4 Neon · High').",
+    )
     p_q.add_argument("--no-resume", action="store_true", help="Do not pass --resume to `codex queue`.")
     p_q.add_argument("--allow-resume-warning", action="store_true")
     p_q.add_argument("--preview-chars", type=int, default=1600)

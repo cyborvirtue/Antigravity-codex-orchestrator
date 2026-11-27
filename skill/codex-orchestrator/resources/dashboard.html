@@ -931,7 +931,7 @@
               </div>
               <div class="item-sub">${esc(r.prompt_preview || r.task_id)}</div>
               <div class="item-meta">
-                <span class="badge badge-neutral">${esc(r.mode)}</span>
+                <span class="badge badge-neutral">${esc(r.codex_label || r.mode)}</span>
                 <span>r${esc(r.round)}/${esc(r.max_rounds)}</span>
                 <span>${esc(fmtIdle(r.idle_seconds))}</span>
               </div>
@@ -963,7 +963,7 @@
               <div class="item-sub">${esc(t.cwd_name || t.cwd)}</div>
               <div class="item-meta">
                 <span>${esc(t.updated_at)}</span>
-                ${t.model ? `<span>${esc(t.model)}</span>` : ""}
+                ${t.model_label ? `<span class="badge badge-neutral">${esc(t.model_label)}</span>` : ""}
               </div>
             </div>
           `;
@@ -1071,10 +1071,13 @@
         }
         const it = blk.item;
         if (it.kind === "user_prompt") {
+          const isOrch = state.selectedKey?.type === "run";
+          const roleText = it.title || (isOrch ? (state.detail?.orchestrator_label || "Gemini") : "User");
+          const subBadge = it.subtitle ? `<span class="badge badge-neutral">${esc(it.subtitle)}</span>` : "";
           return `
             <div class="card card-user">
               <div class="card-header">
-                <span class="card-role">🧑‍💻 ${esc(it.title || "Prompt")}</span>
+                <span class="card-role">${isOrch ? "✦" : "○"} ${esc(roleText)} ${subBadge}</span>
                 <span>${esc(fmtTs(it.timestamp))}</span>
               </div>
               <div class="msg-body">${renderMd(it.text)}</div>
@@ -1082,10 +1085,11 @@
           `;
         }
         if (it.kind === "assistant") {
+          const modelName = it.title || state.detail?.codex_label || state.detail?.model_label || "Codex";
           return `
             <div class="card card-assistant">
               <div class="card-header">
-                <span class="card-role">🤖 ${esc(it.title || "Codex")}</span>
+                <span class="card-role">◈ ${esc(modelName)}</span>
                 <span>${esc(fmtTs(it.timestamp))}</span>
               </div>
               <div class="msg-body">${renderMd(it.text)}</div>
@@ -1095,10 +1099,13 @@
         if (it.kind === "reasoning") {
           const cotId = `${keyPrefix}:cot-${bIdx}`;
           const openAttr = state.closedCotIds.has(cotId) ? "" : "open";
+          const cotModel = it.title && it.title !== "Reasoning"
+            ? it.title
+            : (state.detail?.codex_label || state.detail?.model_label || "");
           return `
             <details class="cot-card" data-cot-id="${esc(cotId)}" ${openAttr}>
               <summary>
-                <span>🧠 Codex 思维链</span>
+                <span>🧠 ${cotModel ? `${esc(cotModel)} · 思维链` : "思维链"}</span>
                 <span style="font-weight:400;opacity:0.8;">${esc(fmtTs(it.timestamp))}</span>
               </summary>
               <div class="cot-body msg-body">${renderMd(it.text)}</div>
@@ -1155,7 +1162,7 @@
               <div class="header-title">
                 <span>${esc(m.task_id)}</span>
                 ${badgeHtml(m.status === "running" ? (d.wrapper_pid_alive || d.child_pid_alive ? "RUNNING" : "DEAD_PROCESS") : m.status)}
-                <span class="badge badge-neutral">${esc(m.mode)}</span>
+                <span class="badge badge-neutral">${esc(d.orchestrator_label || "Gemini")} → ${esc(d.codex_label || m.mode)}</span>
               </div>
               <div class="header-path">${esc(m.repo)} ${m.thread_id ? `· thread: ${esc(m.thread_id)}` : ""}</div>
             </div>
@@ -1231,7 +1238,7 @@
                 ${badgeHtml(d.turn_state)}
                 <span class="badge badge-neutral">${esc(d.source)}</span>
               </div>
-              <div class="header-path">${esc(d.cwd)} · ${d.turns_completed}/${d.turns_started} turns · ${esc(d.model || "")}</div>
+              <div class="header-path">${esc(d.cwd)} · ${d.turns_completed}/${d.turns_started} turns · ${esc(d.model_label || d.model || "")}</div>
             </div>
             <div class="toolbar">
               <button class="icon-btn" id="copyResumeBtn">复制 codex resume</button>

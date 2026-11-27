@@ -64,7 +64,42 @@ def _attach_tool_output(
         )
 
 
-def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def resolve_run_labels(run_dir: Path, meta: dict[str, Any], round_num: int) -> tuple[str, str]:
+    """Resolve (codex_label, orchestrator_label) as '<model> · <tier>'."""
+    model = meta.get("model")
+    effort = meta.get("reasoning_effort")
+
+    # 1. Enrich from stderr banner (works even while running before DB flush)
+    if not model or not effort:
+        hdr_m, hdr_e, _ = co.parse_codex_stderr_header(run_dir / f"stderr_r{round_num}.log")
+        model = model or hdr_m
+        effort = effort or hdr_e
+
+    # 2. Enrich from local Codex state DB (read-only)
+    tid = meta.get("thread_id")
+    if tid and (not model or not effort):
+        info = co.lookup_thread_in_db(str(tid))
+        if info:
+            model = model or info.get("model")
+            effort = effort or info.get("reasoning_effort")
+
+    codex_label = co.format_model_label(model, effort, fallback="Codex")
+    orch_label = (
+        str(meta.get("orchestrator_label") or "").strip()
+        or os.environ.get("CODEX_ORCH_CALLER_LABEL", "").strip()
+        or "Gemini"
+    )
+    return codex_label, orch_label
+
+
+def parse_round_timeline(
+    run_dir: Path,
+    round_num: int,
+    meta: Optional[dict[str, Any]] = None,
+    *,
+    codex_label: str = "Codex",
+    orchestrator_label: str = "Gemini",
+) -> dict[str, Any]:
     """Parse prompt (from meta.json or legacy prompt_r*.md), events JSONL, stderr, and last_msg."""
     prompt_path = run_dir / f"prompt_r{round_num}.md"
     events_path = run_dir / f"events_r{round_num}.jsonl"
@@ -86,7 +121,8 @@ def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str,
         items.append(
             {
                 "kind": "user_prompt",
-                "title": f"Orchestrator Prompt (Round {round_num})",
+                "title": orchestrator_label,
+                "subtitle": f"Round {round_num}",
                 "text": prompt_text,
                 "timestamp": None,
             }
@@ -135,11 +171,11 @@ def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str,
                 if itype == "agent_message":
                     txt = str(item.get("text") or "").strip()
                     if txt:
-                        items.append({"kind": "assistant", "title": "Codex", "text": txt, "timestamp": ts})
+                        items.append({"kind": "assistant", "title": codex_label, "text": txt, "timestamp": ts})
                 elif itype == "reasoning":
                     txt = str(item.get("text") or item.get("summary") or "").strip()
                     if txt:
-                        items.append({"kind": "reasoning", "title": "Reasoning", "text": txt, "timestamp": ts})
+                        items.append({"kind": "reasoning", "title": codex_label, "text": txt, "timestamp": ts})
                 elif itype == "command_execution":
                     cmd = str(item.get("command") or "")
                     out = str(item.get("aggregated_output") or item.get("output") or "")
@@ -183,9 +219,9 @@ def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str,
                     if not txt:
                         continue
                     if role == "assistant":
-                        items.append({"kind": "assistant", "title": "Codex", "text": txt, "timestamp": ts})
+                        items.append({"kind": "assistant", "title": codex_label, "text": txt, "timestamp": ts})
                     elif role == "user" and not co.is_injected_boilerplate(txt):
-                        items.append({"kind": "user_prompt", "title": "User", "text": txt, "timestamp": ts})
+                        items.append({"kind": "user_prompt", "title": orchestrator_label, "text": txt, "timestamp": ts})
                 elif ptype == "reasoning":
                     summary = payload.get("summary") or []
                     parts = [
@@ -197,7 +233,7 @@ def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str,
                         items.append(
                             {
                                 "kind": "reasoning",
-                                "title": "Reasoning",
+                                "title": codex_label,
                                 "text": "\n".join(parts),
                                 "timestamp": ts,
                             }
@@ -240,7 +276,7 @@ def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str,
                         }
                     )
                     if msg and not any(it.get("kind") == "assistant" and it.get("text") == msg for it in items[-3:]):
-                        items.append({"kind": "assistant", "title": "Codex (Final)", "text": msg, "timestamp": ts})
+                        items.append({"kind": "assistant", "title": codex_label, "text": msg, "timestamp": ts})
                 elif ptype in ("turn_aborted", "task_aborted", "turn_failed", "error"):
                     items.append(
                         {
@@ -313,6 +349,7 @@ def list_runs_payload(state_root: Path, limit: int = 50) -> dict[str, Any]:
                 if p1.exists():
                     prompt_preview = p1.read_text(encoding="utf-8", errors="replace").strip().replace("\n", " ")[:120]
 
+            codex_label, orch_label = resolve_run_labels(run_dir, meta, int(meta.get("round", 1)))
             runs.append(
                 {
                     "task_id": meta.get("task_id", run_dir.name),
@@ -323,6 +360,8 @@ def list_runs_payload(state_root: Path, limit: int = 50) -> dict[str, Any]:
                     "max_rounds": meta.get("max_rounds", 3),
                     "check_interval_min": meta.get("check_interval_min", 20),
                     "thread_id": meta.get("thread_id"),
+                    "codex_label": codex_label,
+                    "orchestrator_label": orch_label,
                     "repo": meta.get("repo", ""),
                     "repo_name": Path(meta.get("repo", "")).name if meta.get("repo") else "",
                     "updated_at": meta.get("updated_at"),
@@ -366,7 +405,14 @@ def run_detail_payload(state_root: Path, task_id: str, requested_round: Optional
     available_rounds = sorted(round_nums) or [1]
     selected_round = requested_round if requested_round in available_rounds else available_rounds[-1]
 
-    timeline = parse_round_timeline(run_dir, selected_round, meta=meta)
+    codex_label, orch_label = resolve_run_labels(run_dir, meta, selected_round)
+    timeline = parse_round_timeline(
+        run_dir,
+        selected_round,
+        meta=meta,
+        codex_label=codex_label,
+        orchestrator_label=orch_label,
+    )
     git_snap = co.git_readonly_snapshot(meta.get("repo", ""))
 
     git_diff_text = ""
@@ -392,6 +438,8 @@ def run_detail_payload(state_root: Path, task_id: str, requested_round: Optional
 
     return {
         "meta": meta,
+        "codex_label": codex_label,
+        "orchestrator_label": orch_label,
         "available_rounds": available_rounds,
         "selected_round": selected_round,
         "timeline": timeline,
@@ -414,7 +462,7 @@ def list_threads_payload(limit: int = 30, include_exec: bool = True) -> dict[str
         placeholders = ",".join("?" for _ in sources)
         rows = conn.execute(
             f"""
-            SELECT id, source, updated_at, cwd, title, name, model
+            SELECT id, source, updated_at, cwd, title, name, model, reasoning_effort
             FROM threads
             WHERE archived = 0 AND source IN ({placeholders})
             ORDER BY updated_at DESC
@@ -444,6 +492,8 @@ def list_threads_payload(limit: int = 30, include_exec: bool = True) -> dict[str
                 "cwd_name": Path(r["cwd"]).name if r["cwd"] else "",
                 "title": (r["name"] or r["title"] or "").replace("\n", " ")[:100],
                 "model": r["model"],
+                "reasoning_effort": r["reasoning_effort"],
+                "model_label": co.format_model_label(r["model"], r["reasoning_effort"], fallback="Codex"),
             }
         )
     return {"threads": items}
@@ -458,6 +508,11 @@ def thread_detail_payload(thread_ref: str, last_messages: int = 40) -> Optional[
     if rollout_path is None:
         return None
 
+    model_label = co.format_model_label(
+        info.get("model") if info else None,
+        info.get("reasoning_effort") if info else None,
+        fallback="Codex",
+    )
     items: list[dict[str, Any]] = []
     pending_by_call_id: dict[str, dict[str, Any]] = {}
     turns_started = 0
@@ -494,7 +549,7 @@ def thread_detail_payload(thread_ref: str, last_messages: int = 40) -> Optional[
                 items.append(
                     {
                         "kind": "user_prompt" if role == "user" else "assistant",
-                        "title": "User" if role == "user" else "Codex",
+                        "title": "User" if role == "user" else model_label,
                         "text": txt,
                         "timestamp": ts,
                     }
@@ -504,7 +559,7 @@ def thread_detail_payload(thread_ref: str, last_messages: int = 40) -> Optional[
                 parts = [s.get("text", "") for s in summary if isinstance(s, dict) and s.get("text")]
                 if parts:
                     items.append(
-                        {"kind": "reasoning", "title": "Reasoning", "text": "\n".join(parts), "timestamp": ts}
+                        {"kind": "reasoning", "title": model_label, "text": "\n".join(parts), "timestamp": ts}
                     )
             elif ptype in ("custom_tool_call", "function_call"):
                 tname = str(payload.get("name") or ptype)
@@ -549,6 +604,8 @@ def thread_detail_payload(thread_ref: str, last_messages: int = 40) -> Optional[
         "source": info.get("source") if info else "unknown",
         "cwd": info.get("cwd") if info else "",
         "model": info.get("model") if info else "",
+        "reasoning_effort": info.get("reasoning_effort") if info else "",
+        "model_label": model_label,
         "title": ((info.get("name") or info.get("title") or "").replace("\n", " ")[:120]) if info else tid,
         "updated_at": updated_iso,
         "turn_state": "running" if turns_started > turns_completed else "idle",

@@ -212,14 +212,15 @@ class TestCodexOrchestrator(unittest.TestCase):
                     name TEXT,
                     archived INTEGER,
                     model TEXT,
+                    reasoning_effort TEXT,
                     sandbox_policy TEXT,
                     approval_mode TEXT
                 )
                 """
             )
             conn.execute(
-                "INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                ("tid-abc", str(rollout), 1700000000, 1700000010, "vscode", "/tmp/demo", "Demo", None, 0, "gpt", "workspace-write", "on-request"),
+                "INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("tid-abc", str(rollout), 1700000000, 1700000010, "vscode", "/tmp/demo", "Demo", None, 0, "gpt-6.2-sol", "xhigh", "workspace-write", "on-request"),
             )
             conn.commit()
             conn.close()
@@ -293,6 +294,9 @@ class TestCodexOrchestrator(unittest.TestCase):
                     "max_rounds": 3,
                     "check_interval_min": 20,
                     "thread_id": "tid-ui-1",
+                    "model": "gpt-6.2-sol",
+                    "reasoning_effort": "xhigh",
+                    "orchestrator_label": "Gemini 4 Neon · High",
                     "repo": str(td_path),
                     "events_file": str(run_dir / "events_r1.jsonl"),
                     "updated_at": co.utc_now_iso(),
@@ -313,6 +317,8 @@ class TestCodexOrchestrator(unittest.TestCase):
                     runs = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual(len(runs["runs"]), 1)
                     self.assertEqual(runs["runs"][0]["task_id"], "exec-ui-1")
+                    self.assertEqual(runs["runs"][0]["codex_label"], "gpt-6.2-sol · xhigh")
+                    self.assertEqual(runs["runs"][0]["orchestrator_label"], "Gemini 4 Neon · High")
 
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/exec-ui-1") as resp:
                     detail = json.loads(resp.read().decode("utf-8"))
@@ -320,6 +326,10 @@ class TestCodexOrchestrator(unittest.TestCase):
                     self.assertIn("user_prompt", kinds)
                     self.assertIn("command", kinds)
                     self.assertIn("assistant", kinds)
+                    self.assertEqual(detail["codex_label"], "gpt-6.2-sol · xhigh")
+                    self.assertEqual(detail["orchestrator_label"], "Gemini 4 Neon · High")
+                    asst = [it for it in detail["timeline"]["items"] if it["kind"] == "assistant"][0]
+                    self.assertEqual(asst["title"], "gpt-6.2-sol · xhigh")
             finally:
                 server.shutdown()
                 server.server_close()

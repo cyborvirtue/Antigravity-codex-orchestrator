@@ -97,13 +97,14 @@ To minimize handoff tokens and keep disk workspaces clean:
 python3 <SKILL_DIR>/scripts/codex_orchestrator.py exec-run \
   --repo "<repo_dir>" \
   --prompt "<concise_prompt>" \
+  --orchestrator-label "<Your Model Name · Tier>" \
   --check-interval <interval_min> \
   --notify-policy <always|only-on-issue> \
   --on-stuck <notify|auto-recover> \
   --max-rounds <max_rounds> \
   --sandbox <workspace-write|read-only>
 ```
-*(Add `--worktree` for Git worktree isolation, `--schema <SKILL_DIR>/resources/result_schema.json` for strict JSON output, or `--thread-id <id> --task-id <task_id>` for rework rounds.)*
+*(Always pass `--orchestrator-label` with your human-readable model + effort tier, e.g. `"Gemini 4 Neon · High"`, so the dashboard displays exact model + tier labels on both sides. Add `--worktree` for Git worktree isolation, `--schema <SKILL_DIR>/resources/result_schema.json` for strict JSON output, or `--thread-id <id> --task-id <task_id>` for rework rounds.)*
 
 **`queue` mode (App + CLI live-visible):**
 ```bash
@@ -111,6 +112,7 @@ python3 <SKILL_DIR>/scripts/codex_orchestrator.py queue-run \
   --thread-id "<thread_id_or_codex_url>" \
   --repo "<repo_dir>" \
   --prompt "<concise_prompt>" \
+  --orchestrator-label "<Your Model Name · Tier>" \
   --check-interval <interval_min> \
   --notify-policy <always|only-on-issue> \
   --on-stuck <notify|auto-recover> \
