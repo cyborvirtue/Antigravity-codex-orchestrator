@@ -13,6 +13,10 @@
   <a href="./README_EN.md"><img src="https://img.shields.io/badge/English-README-gray" alt="English README" /></a>
 </p>
 
+<p align="center">
+  <img src="./docs/dashboard-preview.png" alt="Antigravity-codex orchestrator 本地看板预览" width="100%" />
+</p>
+
 ---
 
 ## 这是什么？
