@@ -23,6 +23,7 @@
 - **可配置周期巡检（Watchdog）**：默认每 **20 分钟**体检一次（支持用户任意设为 `10m`/`15m`/`30m`，汇报风格支持“每次简报”或“正常静默、异常/完成才报”），综合判断事件活性、报错循环与 `git diff` 产出；
 - **`codex://threads/<uuid>` 秒读上下文**：直接把 Codex App 复制的线程链接贴给主控 Agent，1 秒提取摘要、近期对话和当前运行状态，无缝接力；
 - **内置零依赖轻量可视化看板（`dashboard`）**：纯 Python 标准库 + 单页前端，只监听 `127.0.0.1`，点进去就能像聊天软件一样实时看每个 `exec-run` / `queue-run` 子进程的对话输出、折叠思考、工具命令、多轮切换与 `git diff`（同时支持浏览全部本地 Codex 会话）；
+- **交接省 Token + 零临时文件残留**：支持 `--delete-prompt-file` 发送后秒删临时 prompt 文件（且默认不再在运行目录留下散落的 `prompt_r*.md`）、`read-thread --final-only` 只取每轮最终结论、`inspect` 精简 3 行巡检输出、以及 `cleanup --keep-days 7` 定期清理；
 - **不污染目标仓库**：运行日志统一存放在 `~/.gemini/antigravity/codex-runs/<task_id>/`（可用 `CODEX_ORCH_STATE_DIR` 自定义）。
 
 ---

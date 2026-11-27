@@ -12,7 +12,6 @@ import argparse
 import datetime as dt
 import json
 import os
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -33,34 +32,72 @@ if str(SCRIPT_DIR) not in sys.path:
 import codex_orchestrator as co  # noqa: E402
 
 
-def parse_round_timeline(run_dir: Path, round_num: int) -> dict[str, Any]:
-    """Parse prompt, events JSONL (exec or queue rollout), stderr, and last_msg into chat items."""
+def _attach_tool_output(
+    items: list[dict[str, Any]],
+    pending_by_call_id: dict[str, dict[str, Any]],
+    *,
+    call_id: Optional[str],
+    output: str,
+    timestamp: Optional[str],
+) -> None:
+    """Attach tool output to its matching call_id (falls back safely without dropping outputs)."""
+    target = pending_by_call_id.pop(call_id, None) if call_id else None
+    if target is None and not call_id:
+        for cand in reversed(items):
+            if cand.get("kind") == "command" and not cand.get("output"):
+                target = cand
+                break
+    if target is not None:
+        target["output"] = output[:8000]
+        target["status"] = "completed"
+    else:
+        items.append(
+            {
+                "kind": "command",
+                "title": f"Tool Output ({call_id})" if call_id else "Tool Output",
+                "command": "",
+                "output": output[:8000],
+                "exit_code": None,
+                "status": "completed",
+                "timestamp": timestamp,
+            }
+        )
+
+
+def parse_round_timeline(run_dir: Path, round_num: int, meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Parse prompt (from meta.json or legacy prompt_r*.md), events JSONL, stderr, and last_msg."""
     prompt_path = run_dir / f"prompt_r{round_num}.md"
     events_path = run_dir / f"events_r{round_num}.jsonl"
     last_msg_path = run_dir / f"last_msg_r{round_num}.md"
     stderr_path = run_dir / f"stderr_r{round_num}.log"
 
     items: list[dict[str, Any]] = []
+    prompt_text = ""
     if prompt_path.exists():
         prompt_text = prompt_path.read_text(encoding="utf-8", errors="replace").strip()
-        if prompt_text:
-            items.append(
-                {
-                    "kind": "user_prompt",
-                    "title": f"Orchestrator Prompt (Round {round_num})",
-                    "text": prompt_text,
-                    "timestamp": None,
-                }
-            )
+    elif isinstance(meta, dict):
+        rp = meta.get("round_prompts")
+        if isinstance(rp, dict) and rp.get(str(round_num)):
+            prompt_text = str(rp[str(round_num)]).strip()
+        elif round_num == 1 and meta.get("prompt_preview"):
+            prompt_text = str(meta["prompt_preview"]).strip()
+
+    if prompt_text:
+        items.append(
+            {
+                "kind": "user_prompt",
+                "title": f"Orchestrator Prompt (Round {round_num})",
+                "text": prompt_text,
+                "timestamp": None,
+            }
+        )
 
     raw_tail: list[str] = []
+    pending_by_call_id: dict[str, dict[str, Any]] = {}
     if events_path.exists():
-        lines = events_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = co.split_jsonl_lines(events_path.read_text(encoding="utf-8", errors="replace"))
         raw_tail = lines[-80:]
         for line in lines:
-            line = line.strip()
-            if not line:
-                continue
             try:
                 obj = json.loads(line)
             except json.JSONDecodeError:
@@ -167,39 +204,29 @@ def parse_round_timeline(run_dir: Path, round_num: int) -> dict[str, Any]:
                         )
                 elif ptype in ("custom_tool_call", "function_call"):
                     tname = str(payload.get("name") or ptype)
+                    cid = payload.get("call_id")
                     inp = payload.get("input") or payload.get("arguments") or ""
                     if not isinstance(inp, str):
                         inp = json.dumps(inp, ensure_ascii=False, indent=2)
-                    items.append(
-                        {
-                            "kind": "command",
-                            "title": f"tool: {tname}",
-                            "command": f"{tname} {inp[:300]}".strip(),
-                            "output": "",
-                            "exit_code": None,
-                            "status": "called",
-                            "timestamp": ts,
-                        }
-                    )
+                    entry = {
+                        "kind": "command",
+                        "title": f"tool: {tname}",
+                        "call_id": cid,
+                        "command": f"{tname} {inp[:300]}".strip(),
+                        "output": "",
+                        "exit_code": None,
+                        "status": "called",
+                        "timestamp": ts,
+                    }
+                    items.append(entry)
+                    if cid:
+                        pending_by_call_id[str(cid)] = entry
                 elif ptype in ("custom_tool_call_output", "function_call_output"):
                     out = payload.get("output") or ""
                     if not isinstance(out, str):
                         out = json.dumps(out, ensure_ascii=False, indent=2)
-                    if items and items[-1].get("kind") == "command" and not items[-1].get("output"):
-                        items[-1]["output"] = out[:8000]
-                        items[-1]["status"] = "completed"
-                    else:
-                        items.append(
-                            {
-                                "kind": "command",
-                                "title": "Tool Output",
-                                "command": "",
-                                "output": out[:8000],
-                                "exit_code": None,
-                                "status": "completed",
-                                "timestamp": ts,
-                            }
-                        )
+                    cid = str(payload["call_id"]) if payload.get("call_id") else None
+                    _attach_tool_output(items, pending_by_call_id, call_id=cid, output=out, timestamp=ts)
             elif top_type == "event_msg":
                 if ptype == "task_complete":
                     msg = str(payload.get("last_agent_message") or "").strip()
@@ -236,7 +263,7 @@ def parse_round_timeline(run_dir: Path, round_num: int) -> dict[str, Any]:
 
     stderr_tail = ""
     if stderr_path.exists():
-        stderr_lines = stderr_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        stderr_lines = stderr_path.read_text(encoding="utf-8", errors="replace").split("\n")
         stderr_tail = "\n".join(stderr_lines[-40:])
 
     return {
@@ -258,7 +285,6 @@ def list_runs_payload(state_root: Path, limit: int = 50) -> dict[str, Any]:
                 meta = co.read_json(meta_path)
             except Exception:
                 continue
-            # Compute live health quickly (skip expensive git call in list view)
             events_file = Path(meta["events_file"]) if meta.get("events_file") else None
             last_ts = co.parse_iso_ts(meta.get("last_event_at")) or co.parse_iso_ts(meta.get("updated_at"))
             if events_file and events_file.exists():
@@ -281,10 +307,11 @@ def list_runs_payload(state_root: Path, limit: int = 50) -> dict[str, Any]:
             else:
                 health = "HEALTHY"
 
-            prompt_preview = ""
-            p1 = run_dir / "prompt_r1.md"
-            if p1.exists():
-                prompt_preview = p1.read_text(encoding="utf-8", errors="replace").strip().replace("\n", " ")[:120]
+            prompt_preview = str(meta.get("prompt_preview") or "")
+            if not prompt_preview:
+                p1 = run_dir / "prompt_r1.md"
+                if p1.exists():
+                    prompt_preview = p1.read_text(encoding="utf-8", errors="replace").strip().replace("\n", " ")[:120]
 
             runs.append(
                 {
@@ -308,7 +335,6 @@ def list_runs_payload(state_root: Path, limit: int = 50) -> dict[str, Any]:
 
 
 def run_detail_payload(state_root: Path, task_id: str, requested_round: Optional[int] = None) -> Optional[dict[str, Any]]:
-    # Guard against path traversal
     if "/" in task_id or "\\" in task_id or task_id in (".", ".."):
         return None
     run_dir = state_root / task_id
@@ -317,7 +343,6 @@ def run_detail_payload(state_root: Path, task_id: str, requested_round: Optional
         return None
     meta = co.read_json(meta_path)
 
-    # Discover available rounds from files + meta
     round_nums: set[int] = set()
     for p in run_dir.glob("events_r*.jsonl"):
         try:
@@ -329,15 +354,21 @@ def run_detail_payload(state_root: Path, task_id: str, requested_round: Optional
             round_nums.add(int(p.stem.split("_r", 1)[1]))
         except ValueError:
             pass
+    rp = meta.get("round_prompts")
+    if isinstance(rp, dict):
+        for k in rp:
+            try:
+                round_nums.add(int(k))
+            except ValueError:
+                pass
     if meta.get("round"):
         round_nums.add(int(meta["round"]))
     available_rounds = sorted(round_nums) or [1]
     selected_round = requested_round if requested_round in available_rounds else available_rounds[-1]
 
-    timeline = parse_round_timeline(run_dir, selected_round)
+    timeline = parse_round_timeline(run_dir, selected_round, meta=meta)
     git_snap = co.git_readonly_snapshot(meta.get("repo", ""))
 
-    # Quick git diff preview (truncated)
     git_diff_text = ""
     repo = meta.get("repo", "")
     if git_snap.get("is_git") and repo:
@@ -346,6 +377,8 @@ def run_detail_payload(state_root: Path, task_id: str, requested_round: Optional
                 ["git", "-C", repo, "diff", "--no-color"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=4,
             )
             if d.returncode == 0:
@@ -426,78 +459,78 @@ def thread_detail_payload(thread_ref: str, last_messages: int = 40) -> Optional[
         return None
 
     items: list[dict[str, Any]] = []
+    pending_by_call_id: dict[str, dict[str, Any]] = {}
     turns_started = 0
     turns_completed = 0
     last_event_ts: Optional[str] = None
 
-    with rollout_path.open("r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            ts = obj.get("timestamp")
-            if ts:
-                last_event_ts = ts
-            top_type = obj.get("type")
-            payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
-            ptype = payload.get("type")
-            if top_type == "event_msg":
-                if ptype == "task_started":
-                    turns_started += 1
-                elif ptype == "task_complete":
-                    turns_completed += 1
-            elif top_type == "response_item":
-                if ptype == "message":
-                    role = payload.get("role")
-                    if role not in ("user", "assistant"):
-                        continue
-                    txt = co.extract_message_text(payload.get("content"))
-                    if not txt:
-                        continue
-                    if role == "user" and co.is_injected_boilerplate(txt):
-                        continue
+    raw_text = rollout_path.read_text(encoding="utf-8", errors="replace")
+    for line in co.split_jsonl_lines(raw_text):
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        ts = obj.get("timestamp")
+        if ts:
+            last_event_ts = ts
+        top_type = obj.get("type")
+        payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+        ptype = payload.get("type")
+        if top_type == "event_msg":
+            if ptype == "task_started":
+                turns_started += 1
+            elif ptype == "task_complete":
+                turns_completed += 1
+        elif top_type == "response_item":
+            if ptype == "message":
+                role = payload.get("role")
+                if role not in ("user", "assistant"):
+                    continue
+                txt = co.extract_message_text(payload.get("content"))
+                if not txt:
+                    continue
+                if role == "user" and co.is_injected_boilerplate(txt):
+                    continue
+                items.append(
+                    {
+                        "kind": "user_prompt" if role == "user" else "assistant",
+                        "title": "User" if role == "user" else "Codex",
+                        "text": txt,
+                        "timestamp": ts,
+                    }
+                )
+            elif ptype == "reasoning":
+                summary = payload.get("summary") or []
+                parts = [s.get("text", "") for s in summary if isinstance(s, dict) and s.get("text")]
+                if parts:
                     items.append(
-                        {
-                            "kind": "user_prompt" if role == "user" else "assistant",
-                            "title": "User" if role == "user" else "Codex",
-                            "text": txt,
-                            "timestamp": ts,
-                        }
+                        {"kind": "reasoning", "title": "Reasoning", "text": "\n".join(parts), "timestamp": ts}
                     )
-                elif ptype == "reasoning":
-                    summary = payload.get("summary") or []
-                    parts = [s.get("text", "") for s in summary if isinstance(s, dict) and s.get("text")]
-                    if parts:
-                        items.append(
-                            {"kind": "reasoning", "title": "Reasoning", "text": "\n".join(parts), "timestamp": ts}
-                        )
-                elif ptype in ("custom_tool_call", "function_call"):
-                    tname = str(payload.get("name") or ptype)
-                    inp = payload.get("input") or payload.get("arguments") or ""
-                    if not isinstance(inp, str):
-                        inp = json.dumps(inp, ensure_ascii=False, indent=2)
-                    items.append(
-                        {
-                            "kind": "command",
-                            "title": f"tool: {tname}",
-                            "command": f"{tname} {inp[:260]}".strip(),
-                            "output": "",
-                            "exit_code": None,
-                            "status": "called",
-                            "timestamp": ts,
-                        }
-                    )
-                elif ptype in ("custom_tool_call_output", "function_call_output"):
-                    out = payload.get("output") or ""
-                    if not isinstance(out, str):
-                        out = json.dumps(out, ensure_ascii=False, indent=2)
-                    if items and items[-1].get("kind") == "command" and not items[-1].get("output"):
-                        items[-1]["output"] = out[:6000]
-                        items[-1]["status"] = "completed"
+            elif ptype in ("custom_tool_call", "function_call"):
+                tname = str(payload.get("name") or ptype)
+                cid = payload.get("call_id")
+                inp = payload.get("input") or payload.get("arguments") or ""
+                if not isinstance(inp, str):
+                    inp = json.dumps(inp, ensure_ascii=False, indent=2)
+                entry = {
+                    "kind": "command",
+                    "title": f"tool: {tname}",
+                    "call_id": cid,
+                    "command": f"{tname} {inp[:260]}".strip(),
+                    "output": "",
+                    "exit_code": None,
+                    "status": "called",
+                    "timestamp": ts,
+                }
+                items.append(entry)
+                if cid:
+                    pending_by_call_id[str(cid)] = entry
+            elif ptype in ("custom_tool_call_output", "function_call_output"):
+                out = payload.get("output") or ""
+                if not isinstance(out, str):
+                    out = json.dumps(out, ensure_ascii=False, indent=2)
+                cid = str(payload["call_id"]) if payload.get("call_id") else None
+                _attach_tool_output(items, pending_by_call_id, call_id=cid, output=out, timestamp=ts)
 
     if last_messages > 0 and len(items) > last_messages:
         items = items[-last_messages:]
@@ -529,7 +562,6 @@ def thread_detail_payload(thread_ref: str, last_messages: int = 40) -> Optional[
 def make_handler(state_root: Path) -> type[BaseHTTPRequestHandler]:
     class DashboardHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
-            # Suppress noisy per-poll access logs
             return
 
         def send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
@@ -602,18 +634,17 @@ def make_handler(state_root: Path) -> type[BaseHTTPRequestHandler]:
     return DashboardHandler
 
 
-def pick_port(host: str, preferred: int) -> int:
-    for p in range(preferred, preferred + 20):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                s.bind((host, p))
-                return p
-            except OSError:
-                continue
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind((host, 0))
-        return int(s.getsockname()[1])
+def bind_dashboard_server(host: str, preferred_port: int, state_root: Path) -> ThreadingHTTPServer:
+    """Bind ThreadingHTTPServer directly without a probe-then-bind TOCTOU race."""
+    handler = make_handler(state_root)
+    if preferred_port == 0:
+        return ThreadingHTTPServer((host, 0), handler)
+    for p in range(preferred_port, preferred_port + 20):
+        try:
+            return ThreadingHTTPServer((host, p), handler)
+        except OSError:
+            continue
+    return ThreadingHTTPServer((host, 0), handler)
 
 
 def serve_dashboard(
@@ -622,8 +653,8 @@ def serve_dashboard(
     open_browser: bool = False,
 ) -> int:
     host = "127.0.0.1"
-    actual_port = pick_port(host, port)
-    server = ThreadingHTTPServer((host, actual_port), make_handler(state_root))
+    server = bind_dashboard_server(host, port, state_root)
+    actual_port = int(server.server_address[1])
     url = f"http://{host}:{actual_port}"
     print(f"Codex Orchestrator Dashboard running at {url}")
     print(f"State root: {state_root}")

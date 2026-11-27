@@ -23,9 +23,9 @@ Before finishing, run and report the exact results of:
 - `<test command, e.g. pytest tests/test_foo.py>`
 - `<lint or typecheck command, if applicable>`
 
-## Final Report Format
-End your turn with a concise summary covering:
-1. Summary of changes (by file)
-2. Verification commands executed and their pass/fail status
+## Final Report Format (Token-Efficient)
+End your turn with a concise summary (<= 15 lines; do NOT paste full code blocks already in git):
+1. Changed files (1 line each)
+2. Verification commands executed and exact pass/fail outcome
 3. Remaining risks, assumptions, or blockers (if any)
 ```

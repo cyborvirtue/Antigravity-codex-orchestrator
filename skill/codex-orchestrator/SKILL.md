@@ -43,12 +43,12 @@ Respect any preference the user states when dispatching. When omitted, apply the
 All subcommands accept a bare thread UUID, a session name, or a Codex App deeplink (`codex://threads/<uuid>`).
 
 ### A. Quick-read an existing Codex thread (`read-thread`)
-Whenever the user pastes a `codex://threads/<uuid>` link or thread ID and asks to read, summarize, inspect, or pick up from that session:
+Whenever the user pastes a `codex://threads/<uuid>` link or thread ID and asks to read, summarize, inspect, or pick up from that session, prefer `--final-only` first to save context tokens:
 ```bash
 python3 <SKILL_DIR>/scripts/codex_orchestrator.py read-thread "<thread_id_or_codex_url>" \
-  --last-messages 12 --max-chars 1500
+  --final-only --last-messages 8 --max-chars 800
 ```
-Use `--last-messages 0 --max-chars 0` only when full untruncated history is needed, and `--include-tools` when tool-call traces matter.
+Drop `--final-only` or increase `--last-messages 0 --max-chars 0` only when full mid-turn chatter is needed, and add `--include-tools` when tool-call traces matter.
 
 ### B. `exec` mode (default, highest reliability)
 - Runs `codex exec` / `codex exec resume` via `exec-run`.
@@ -69,23 +69,34 @@ Run as a daemon (`IsDaemon: true`) if the user wants the dashboard to stay open 
 
 ---
 
-## 3. Standard Orchestration Workflow
+## 3. Token-Saving & Zero-Clutter Handoff Rules
+
+To minimize handoff tokens and keep disk workspaces clean:
+1. **No stray prompt files**: Prefer passing short prompts inline with `--prompt "..."` or piping via stdin. If you must create a temporary prompt file for a multi-paragraph brief, ALWAYS pass `--delete-prompt-file` so the script unlinks it immediately after reading. By default, the script stores a compact copy inside `meta.json` and does **not** leave extra `prompt_r*.md` files on disk.
+2. **Pointer-first outbound prompts**: Give Codex file paths, line ranges, acceptance criteria, and exact verification commands — do NOT paste full file contents that Codex can read locally. On Round 2+ rework (`--thread-id`), send **only the delta feedback** (`file:line -> defect -> expected fix`), never repeat the full original spec.
+3. **Concise inbound reports**: Ask Codex to end with a compact summary (`<= 15 lines`: changed files, verification pass/fail, blockers — no pasting code diffs already in git).
+4. **Avoid double-reading on completion**: The wrapper stdout JSON includes `last_message` and `last_message_truncated`. When `last_message_truncated` is `false`, do **not** make an extra `read_file` call on `last_message_file`.
+5. **Keep watchdog checks tiny**: `inspect` prints a 3-5 line summary by default; only pass `--json` if deeper diagnosis is needed. Periodically prune old runs with `codex_orchestrator.py cleanup --keep-days 7`.
+
+---
+
+## 4. Standard Orchestration Workflow
 
 ### Step 1: Prepare & Dispatch (Background, Zero-Polling)
 
 1. Confirm target `<repo_dir>` (do not guess if ambiguous).
-2. Draft a clear, bounded prompt containing:
+2. Draft a concise, pointer-first prompt containing:
    - Concrete objective and acceptance criteria
    - Allowed files/directories and explicit out-of-scope boundaries
    - Exact verification commands Codex must run before finishing
-   - Concise report expectations (changes made, verification results, remaining risks)
-3. Write the prompt to a temporary prompt file or pass via `--prompt-file`, then launch the wrapper in the background via `run_command` with `WaitMsBeforeAsync: 500`:
+   - Concise report rule (`<= 15 lines`: changed files, test pass/fail, blockers; do not paste code already in git)
+3. Launch the wrapper in the background via `run_command` with `WaitMsBeforeAsync: 500` (pass `--prompt "..."` inline, or `--prompt-file "<tmp>" --delete-prompt-file` so the temp file is auto-deleted immediately):
 
 **`exec` mode:**
 ```bash
 python3 <SKILL_DIR>/scripts/codex_orchestrator.py exec-run \
   --repo "<repo_dir>" \
-  --prompt-file "<prompt_file>" \
+  --prompt "<concise_prompt>" \
   --check-interval <interval_min> \
   --notify-policy <always|only-on-issue> \
   --on-stuck <notify|auto-recover> \
@@ -99,7 +110,7 @@ python3 <SKILL_DIR>/scripts/codex_orchestrator.py exec-run \
 python3 <SKILL_DIR>/scripts/codex_orchestrator.py queue-run \
   --thread-id "<thread_id_or_codex_url>" \
   --repo "<repo_dir>" \
-  --prompt-file "<prompt_file>" \
+  --prompt "<concise_prompt>" \
   --check-interval <interval_min> \
   --notify-policy <always|only-on-issue> \
   --on-stuck <notify|auto-recover> \
@@ -139,7 +150,7 @@ When the `schedule` timer wakes you:
 When the background `run_command` exits, the system wakes you automatically:
 
 1. Check `manage_task(list)` and cancel any stray timer if one remains.
-2. Read the JSON summary printed by `codex_orchestrator.py` and the full `<run_dir>/last_msg_r<round>.md`.
+2. Read the JSON summary printed by `codex_orchestrator.py`. Only read `last_message_file` if `last_message_truncated` is `true`.
 3. Perform **independent verification** — never rely solely on Codex's self-report:
    - Inspect `git -C "<repo_dir>" diff` for correctness, readability, scope discipline, and edge cases.
    - Re-run key tests, linters, or build checks when practical.

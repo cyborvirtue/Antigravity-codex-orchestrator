@@ -21,6 +21,7 @@ Ad-hoc "let two AIs write a local socket script + `codex queue`" setups break fr
 - **Configurable Watchdog**: defaults to **20 minutes** (override per task, e.g. `10m`/`15m`) with selectable reporting (`always` brief update vs `only-on-issue` silent monitoring).
 - **Instant `codex://threads/<uuid>` reading**: paste a Codex App deeplink to inspect recent turns, tool usage, and live running state in under a second.
 - **Built-in lightweight visual dashboard (`dashboard`)**: zero-dependency local web UI (`127.0.0.1`) to click into every Codex sub-process and read its live chat output, collapsible reasoning/tool commands, multi-round history, and `git diff`.
+- **Token-efficient & clutter-free handoff**: inline prompt storage (no stray `prompt_r*.md` files), `--delete-prompt-file` auto-cleanup for temp files, `read-thread --final-only` to strip mid-turn chatter, compact watchdog output, and `cleanup --keep-days 7`.
 - **Git-clean workspaces**: orchestration state lives in `~/.gemini/antigravity/codex-runs/<task_id>/` by default.
 
 ---

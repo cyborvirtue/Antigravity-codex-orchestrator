@@ -324,6 +324,203 @@ class TestCodexOrchestrator(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_build_exec_command_preserves_sandbox_on_resume(self) -> None:
+        cmd = co.build_exec_command(
+            codex_bin="codex",
+            repo="/tmp/demo",
+            sandbox="read-only",
+            last_msg_path=Path("/tmp/last.md"),
+            effective_thread_id="tid-resume-1",
+        )
+        self.assertEqual(cmd[:3], ["codex", "exec", "resume"])
+        self.assertIn("-c", cmd)
+        self.assertIn('sandbox_mode="read-only"', cmd)
+
+    def test_queue_watcher_ignores_earlier_turn_and_enforces_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            rollout = Path(td) / "rollout.jsonl"
+            events_out = Path(td) / "events.jsonl"
+            rollout.write_text(
+                json.dumps({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "old-turn"}}) + "\n",
+                encoding="utf-8",
+            )
+            offset = rollout.stat().st_size
+
+            # Simulate earlier turn finishing AFTER offset, then new turn starting and finishing
+            def writer() -> None:
+                time.sleep(0.08)
+                with rollout.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        json.dumps(
+                            {
+                                "type": "event_msg",
+                                "payload": {
+                                    "type": "task_complete",
+                                    "turn_id": "old-turn",
+                                    "last_agent_message": "STALE OLD RESULT",
+                                },
+                            }
+                        )
+                        + "\n"
+                    )
+                time.sleep(0.08)
+                with rollout.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        json.dumps({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "new-turn"}})
+                        + "\n"
+                    )
+                    fh.write(
+                        json.dumps(
+                            {
+                                "type": "event_msg",
+                                "payload": {
+                                    "type": "task_complete",
+                                    "turn_id": "new-turn",
+                                    "last_agent_message": "FRESH NEW RESULT",
+                                },
+                            }
+                        )
+                        + "\n"
+                    )
+
+            th = threading.Thread(target=writer)
+            th.start()
+            with events_out.open("w", encoding="utf-8") as efh:
+                status, rc, msg, turn_id = co.watch_rollout_for_turn(rollout, offset, efh, max_wait_seconds=4)
+            th.join()
+            self.assertEqual((status, rc, msg, turn_id), ("completed", 0, "FRESH NEW RESULT", "new-turn"))
+
+            # Verify max_wait_seconds does not overshoot to 5s
+            t0 = time.monotonic()
+            with events_out.open("w", encoding="utf-8") as efh:
+                status2, rc2, _, _ = co.watch_rollout_for_turn(
+                    rollout, rollout.stat().st_size, efh, max_wait_seconds=1
+                )
+            elapsed = time.monotonic() - t0
+            self.assertEqual((status2, rc2), ("timeout", 124))
+            self.assertLess(elapsed, 2.5)
+
+    def test_run_lock_blocks_concurrent_same_task_id(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "same-task"
+            with co.acquire_run_lock(run_dir, "same-task"):
+                with self.assertRaises(SystemExit) as ctx:
+                    with co.acquire_run_lock(run_dir, "same-task"):
+                        pass
+                self.assertIn("already locked", str(ctx.exception))
+
+    def test_unicode_line_separator_and_parallel_call_id_matching(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "run-u2028"
+            run_dir.mkdir()
+            # JSON string containing U+2028 (LINE SEPARATOR) + out-of-order parallel tool outputs
+            lines = [
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "custom_tool_call", "name": "toolA", "call_id": "c1", "input": "a"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "custom_tool_call", "name": "toolB", "call_id": "c2", "input": "b"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "custom_tool_call_output", "call_id": "c1", "output": "out-for-A"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "response_item",
+                        "payload": {"type": "custom_tool_call_output", "call_id": "c2", "output": "out-for-B"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "item.completed",
+                        "item": {"type": "agent_message", "text": "hello\u2028world"},
+                    },
+                    ensure_ascii=False,
+                ),
+            ]
+            (run_dir / "events_r1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            tl = dash.parse_round_timeline(run_dir, 1, meta={"round_prompts": {"1": "Inline prompt"}})
+            cmds = [it for it in tl["items"] if it["kind"] == "command"]
+            msgs = [it for it in tl["items"] if it["kind"] == "assistant"]
+            prompts = [it for it in tl["items"] if it["kind"] == "user_prompt"]
+            self.assertEqual(len(cmds), 2)
+            self.assertEqual(cmds[0]["output"], "out-for-A")
+            self.assertEqual(cmds[1]["output"], "out-for-B")
+            self.assertEqual(len(msgs), 1)
+            self.assertEqual(msgs[0]["text"], "hello\u2028world")
+            self.assertEqual(prompts[0]["text"], "Inline prompt")
+
+    def test_delete_prompt_file_and_final_only_read_thread(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pfile = Path(td) / "tmp_prompt.md"
+            pfile.write_text("temporary brief", encoding="utf-8")
+            txt = co.resolve_prompt(None, str(pfile), delete_prompt_file=True)
+            self.assertEqual(txt, "temporary brief")
+            self.assertFalse(pfile.exists())
+
+            # Test --final-only collapses mid-turn assistant chatter
+            fake_home = Path(td) / "codex_home"
+            rollout = fake_home / "sessions" / "2026" / "11" / "27" / "rollout-tid-fo.jsonl"
+            rollout.parent.mkdir(parents=True)
+            ev = [
+                {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+                {
+                    "type": "response_item",
+                    "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Do X"}]},
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "Working on step 1..."}],
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "Working on step 2..."}],
+                    },
+                },
+                {
+                    "type": "event_msg",
+                    "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": "Final answer X"},
+                },
+            ]
+            rollout.write_text("\n".join(json.dumps(x) for x in ev) + "\n", encoding="utf-8")
+            orig_home = co.CODEX_HOME
+            try:
+                co.CODEX_HOME = fake_home
+                args = co.build_parser().parse_args(["read-thread", "tid-fo", "--final-only", "--json"])
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = co.cmd_read_thread(args)
+                self.assertEqual(rc, 0)
+                out = json.loads(buf.getvalue())
+                self.assertEqual(out["total_messages"], 2)  # 1 user + 1 final assistant
+                self.assertEqual(out["messages"][1]["text"], "Final answer X")
+            finally:
+                co.CODEX_HOME = orig_home
+
+    def test_bind_dashboard_server_port_zero_assigns_real_port(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            srv = dash.bind_dashboard_server("127.0.0.1", 0, Path(td))
+            try:
+                self.assertGreater(srv.server_address[1], 0)
+            finally:
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
