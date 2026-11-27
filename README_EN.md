@@ -1,24 +1,40 @@
 # Antigravity-codex-orchestrator
 
-> Zero-polling orchestration for **Antigravity / Gemini** (or any planner agent) driving local **OpenAI Codex CLI / App** — with automatic completion wakeup, configurable watchdog monitoring, independent diff review, a lightweight local visual dashboard, and instant `codex://threads/<uuid>` context handoff.
+<p align="center">
+  <strong>Let Antigravity plan and review; let local Codex write code and run tests.</strong><br />
+  A lightweight, reliable multi-model workflow with automatic handoff, scheduled check-ins, and a live local dashboard.
+</p>
 
-[中文文档（默认）](./README.md) | [Prompt Examples](./prompts/dispatch-examples.md) | [Standalone System Prompt](./prompts/standalone-system-prompt.md)
-
----
-
-## Highlights
-
-- **Zero-polling event-driven execution**: no `sleep` loops and no fragile LLM-driven callback scripts.
-- **Dual execution modes**:
-  - `exec-run` (default, highest reliability): wraps `codex exec` / `codex exec resume` (preserving `--sandbox` on resume via `-c sandbox_mode=...`), with `--worktree`, `--output-schema`, and per-task `fcntl.flock` locking.
-  - `queue-run` (live in existing Codex App/CLI threads): dispatches via `codex queue`, checks stderr for silent resume warnings, and watches the thread's rollout JSONL via macOS `kqueue` (portable fallback on Linux) until the matching `turn_id` emits `task_complete`.
-- **Lightweight local visual dashboard (`dashboard`)**: zero-dependency `127.0.0.1` web UI (`Antigravity-codex orchestrator`) showing exact model + reasoning tier labels for both sides (e.g. `Gemini 4 Neon · High → gpt-6.2-sol · xhigh`), clear expanded chain-of-thought, compact collapsed tool groups, Markdown tables, and live `git diff`.
-- **Token-efficient & clutter-free**: `--delete-prompt-file` removes temp prompt files right after reading, no stray `prompt_r*.md` files by default, `read-thread --final-only` strips mid-turn chatter, compact 3-line `inspect` watchdog output, and `cleanup --keep-days 7`.
-- **Zero external dependencies**: Python 3.9+ standard library only.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white" alt="Python 3.9+" />
+  <img src="https://img.shields.io/badge/Dependencies-Zero-10B981" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-111827" alt="macOS | Linux" />
+  <img src="https://img.shields.io/badge/License-MIT-6366F1" alt="MIT License" />
+  <a href="./README.md"><img src="https://img.shields.io/badge/中文-README-gray" alt="中文 README" /></a>
+</p>
 
 ---
 
-## Quick Install
+## Overview
+
+Complex engineering work naturally splits into two roles:
+- **Antigravity (Gemini)**: breaks down goals, defines scope, tracks progress, reviews diffs, and verifies results.
+- **Local Codex (GPT)**: edits files directly in your repository, runs commands, and iterates until tests pass.
+
+**Antigravity-codex-orchestrator** connects both into a clean, dependable loop — dispatch a task once, let Codex work in the background, inspect progress on your chosen interval, automatically hand results back for review, and browse every run in a lightweight local web dashboard.
+
+---
+
+## Key Features
+
+- **Automatic Handoff & Scheduled Check-Ins**: Background Codex runs notify the orchestrator immediately upon completion. Long-running tasks are checked on a configurable interval (default **20 minutes**, with brief updates or quiet-unless-blocked reporting), with bounded rework rounds (default max **3**).
+- **Lightweight Live Dashboard (`127.0.0.1`)**: View every orchestrated sub-process and local Codex session in your browser — exact model + reasoning tier labels for both sides (e.g. `Gemini 4 Neon · High → gpt-6.2-sol · xhigh`), clear expanded chain-of-thought, compact collapsed tool groups, Markdown tables, multi-round switcher, and live `git diff`.
+- **Seamless Existing-Thread Continuity**: Paste a `codex://threads/<uuid>` link to read recent context (`--final-only` strips mid-turn chatter), or dispatch follow-up work into an active session via `queue-run`.
+- **Zero Dependencies & Clean Workspaces**: Pure Python 3.9+ standard library. State and logs live outside your git repo, temporary prompt files can be auto-deleted on read (`--delete-prompt-file`), and old runs prune cleanly with `cleanup`.
+
+---
+
+## Quick Start
 
 Requirements: Python >= 3.9 and local [OpenAI Codex CLI](https://github.com/openai/codex).
 
@@ -29,14 +45,11 @@ cd Antigravity-codex-orchestrator
 # Global install for Antigravity (all workspaces)
 ./install.sh --global
 
-# Project-scoped install
-./install.sh --workspace /path/to/your-repo
-
-# Global install for Claude Code
-./install.sh --claude
+# Or install into a single repository
+./install.sh --workspace /path/to/your-project
 ```
 
-For non-Skill agent setups, copy [prompts/standalone-system-prompt.md](./prompts/standalone-system-prompt.md).
+Open a new Antigravity conversation and start dispatching in natural language (see [prompts/dispatch-examples.md](./prompts/dispatch-examples.md)).
 
 ---
 
@@ -47,8 +60,8 @@ SCRIPT="$HOME/.gemini/config/skills/codex-orchestrator/scripts/codex_orchestrato
 
 python3 "$SCRIPT" exec-run --repo /path/to/repo --prompt "Implement feature X and run pytest" --orchestrator-label "Gemini 4 Neon · High"
 python3 "$SCRIPT" list-threads --cwd /path/to/repo
-python3 "$SCRIPT" read-thread "codex://threads/<uuid>" --final-only --last-messages 8
 python3 "$SCRIPT" queue-run --thread-id "codex://threads/<uuid>" --prompt "Add regression tests"
+python3 "$SCRIPT" read-thread "codex://threads/<uuid>" --final-only --last-messages 8
 python3 "$SCRIPT" inspect --task-id <task_id>
 python3 "$SCRIPT" dashboard --open
 python3 "$SCRIPT" cleanup --keep-days 7
