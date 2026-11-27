@@ -1,50 +1,42 @@
-# codex-orchestrator
+# Antigravity-codex-orchestrator
 
-> Reliable, zero-polling orchestration for **Antigravity / Gemini** (or any planner agent) driving local **OpenAI Codex CLI / Codex App** — with automatic completion wakeup, user-configurable watchdog monitoring, independent diff review, and instant `codex://threads/<uuid>` context reading.
+> Zero-polling orchestration for **Antigravity / Gemini** (or any planner agent) driving local **OpenAI Codex CLI / App** — with automatic completion wakeup, configurable watchdog monitoring, independent diff review, a lightweight local visual dashboard, and instant `codex://threads/<uuid>` context handoff.
 
-[中文文档](./README.md) | [Prompt Examples](./prompts/dispatch-examples.md) | [Standalone System Prompt](./prompts/standalone-system-prompt.md)
+[中文文档（默认）](./README.md) | [Prompt Examples](./prompts/dispatch-examples.md) | [Standalone System Prompt](./prompts/standalone-system-prompt.md)
 
 ---
 
-## Why This Exists
+## Highlights
 
-Ad-hoc "let two AIs write a local socket script + `codex queue`" setups break frequently in practice:
-- **LLM callback fragility**: If Codex forgets to call the callback script, errors out, or pauses on an approval dialog, the orchestrator hangs forever.
-- **Silent `codex queue --resume` warnings**: Resume failures can emit a warning while still exiting `0`.
-- **IPC races & sandbox blocks**: Local sockets/ports/FIFOs fail across sandboxes or race when the worker responds before the listener starts.
-- **Unbounded review loops**: Without a round cap and watchdog, two models can loop indefinitely.
-
-`codex-orchestrator` packages a **zero-dependency Python CLI + standard Agent Skill + reusable prompt templates**:
-- **Two zero-polling execution engines**:
-  - `exec-run` (default, most reliable): wraps `codex exec` / `codex exec resume` with JSONL streaming, `--worktree`, `--output-schema`, and deterministic exit codes.
-  - `queue-run` (live in both Codex App & CLI): dispatches via `codex queue`, checks stderr for silent resume warnings, and watches the thread's rollout JSONL via OS file events (`kqueue` on macOS, portable fallback on Linux) until Codex writes system-level `event_msg: task_complete` — **no LLM callback scripts required**.
-- **Configurable Watchdog**: defaults to **20 minutes** (override per task, e.g. `10m`/`15m`) with selectable reporting (`always` brief update vs `only-on-issue` silent monitoring).
-- **Instant `codex://threads/<uuid>` reading**: paste a Codex App deeplink to inspect recent turns, tool usage, and live running state in under a second.
-- **Built-in lightweight visual dashboard (`dashboard`)**: zero-dependency local web UI (`127.0.0.1`) to click into every Codex sub-process and read its live chat output, collapsible reasoning/tool commands, multi-round history, and `git diff`.
-- **Token-efficient & clutter-free handoff**: inline prompt storage (no stray `prompt_r*.md` files), `--delete-prompt-file` auto-cleanup for temp files, `read-thread --final-only` to strip mid-turn chatter, compact watchdog output, and `cleanup --keep-days 7`.
-- **Git-clean workspaces**: orchestration state lives in `~/.gemini/antigravity/codex-runs/<task_id>/` by default.
+- **Zero-polling event-driven execution**: no `sleep` loops and no fragile LLM-driven callback scripts.
+- **Dual execution modes**:
+  - `exec-run` (default, highest reliability): wraps `codex exec` / `codex exec resume` (preserving `--sandbox` on resume via `-c sandbox_mode=...`), with `--worktree`, `--output-schema`, and per-task `fcntl.flock` locking.
+  - `queue-run` (live in existing Codex App/CLI threads): dispatches via `codex queue`, checks stderr for silent resume warnings, and watches the thread's rollout JSONL via macOS `kqueue` (portable fallback on Linux) until the matching `turn_id` emits `task_complete`.
+- **Lightweight local visual dashboard (`dashboard`)**: zero-dependency `127.0.0.1` web UI (`Antigravity-codex orchestrator`) showing exact model + reasoning tier labels for both sides (e.g. `Gemini 4 Neon · High → gpt-6.2-sol · xhigh`), clear expanded chain-of-thought, compact collapsed tool groups, Markdown tables, and live `git diff`.
+- **Token-efficient & clutter-free**: `--delete-prompt-file` removes temp prompt files right after reading, no stray `prompt_r*.md` files by default, `read-thread --final-only` strips mid-turn chatter, compact 3-line `inspect` watchdog output, and `cleanup --keep-days 7`.
+- **Zero external dependencies**: Python 3.9+ standard library only.
 
 ---
 
 ## Quick Install
 
-Requirements: Python >= 3.9 (stdlib only) and local [OpenAI Codex CLI](https://github.com/openai/codex).
+Requirements: Python >= 3.9 and local [OpenAI Codex CLI](https://github.com/openai/codex).
 
 ```bash
-git clone <your-repo-url> codex-orchestrator
-cd codex-orchestrator
+git clone https://github.com/cyborvirtue/Antigravity-codex-orchestrator.git
+cd Antigravity-codex-orchestrator
 
 # Global install for Antigravity (all workspaces)
 ./install.sh --global
 
-# Or project-scoped install
+# Project-scoped install
 ./install.sh --workspace /path/to/your-repo
 
-# Or global install for Claude Code
+# Global install for Claude Code
 ./install.sh --claude
 ```
 
-For agents that do not load Skills automatically, copy [prompts/standalone-system-prompt.md](./prompts/standalone-system-prompt.md).
+For non-Skill agent setups, copy [prompts/standalone-system-prompt.md](./prompts/standalone-system-prompt.md).
 
 ---
 
@@ -53,18 +45,18 @@ For agents that do not load Skills automatically, copy [prompts/standalone-syste
 ```bash
 SCRIPT="$HOME/.gemini/config/skills/codex-orchestrator/scripts/codex_orchestrator.py"
 
+python3 "$SCRIPT" exec-run --repo /path/to/repo --prompt "Implement feature X and run pytest" --orchestrator-label "Gemini 4 Neon · High"
 python3 "$SCRIPT" list-threads --cwd /path/to/repo
-python3 "$SCRIPT" read-thread "codex://threads/<uuid>" --last-messages 12 --include-tools
-python3 "$SCRIPT" exec-run --repo /path/to/repo --prompt "Implement feature X and run pytest"
+python3 "$SCRIPT" read-thread "codex://threads/<uuid>" --final-only --last-messages 8
 python3 "$SCRIPT" queue-run --thread-id "codex://threads/<uuid>" --prompt "Add regression tests"
 python3 "$SCRIPT" inspect --task-id <task_id>
 python3 "$SCRIPT" dashboard --open
-python3 "$SCRIPT" list-runs
+python3 "$SCRIPT" cleanup --keep-days 7
 ```
 
 ---
 
-## Tests
+## Offline Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
