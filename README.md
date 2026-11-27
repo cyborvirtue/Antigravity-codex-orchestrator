@@ -22,6 +22,7 @@
   - `queue-run`（Codex App + CLI 双端实时可见）：封装 `codex queue` + 严格 warning 校验，并用 macOS 原生 **`kqueue`** 监听 Codex 底层 rollout `.jsonl` 直到系统写入 `task_complete` —— **完全不靠 Codex 记住去调任何回调脚本！**
 - **可配置周期巡检（Watchdog）**：默认每 **20 分钟**体检一次（支持用户任意设为 `10m`/`15m`/`30m`，汇报风格支持“每次简报”或“正常静默、异常/完成才报”），综合判断事件活性、报错循环与 `git diff` 产出；
 - **`codex://threads/<uuid>` 秒读上下文**：直接把 Codex App 复制的线程链接贴给主控 Agent，1 秒提取摘要、近期对话和当前运行状态，无缝接力；
+- **内置零依赖轻量可视化看板（`dashboard`）**：纯 Python 标准库 + 单页前端，只监听 `127.0.0.1`，点进去就能像聊天软件一样实时看每个 `exec-run` / `queue-run` 子进程的对话输出、折叠思考、工具命令、多轮切换与 `git diff`（同时支持浏览全部本地 Codex 会话）；
 - **不污染目标仓库**：运行日志统一存放在 `~/.gemini/antigravity/codex-runs/<task_id>/`（可用 `CODEX_ORCH_STATE_DIR` 自定义）。
 
 ---
@@ -119,6 +120,9 @@ python3 "$SCRIPT" queue-run --thread-id "codex://threads/<uuid>" --prompt "补�
 # 巡检运行中或已完成的任务健康状态
 python3 "$SCRIPT" inspect --task-id <task_id>
 
+# 启动轻量本地可视化看板（浏览器实时看每个子进程聊天输出与 diff）
+python3 "$SCRIPT" dashboard --open
+
 # 查看历史调度记录
 python3 "$SCRIPT" list-runs
 ```
@@ -137,8 +141,10 @@ codex-orchestrator/
 │   └── codex-orchestrator/
 │       ├── SKILL.md                   # Agent Skill 规范与编排协议
 │       ├── scripts/
-│       │   └── codex_orchestrator.py  # 零依赖统一调度与监控脚本
+│       │   ├── codex_orchestrator.py  # 零依赖统一调度与监控脚本
+│       │   └── dashboard.py           # 零依赖本地可视化看板服务 (127.0.0.1)
 │       └── resources/
+│           ├── dashboard.html         # 单页现代 UI（暗/亮主题、聊天流、命令与 Diff）
 │           └── result_schema.json     # 可选严格结构化输出 JSON Schema
 ├── prompts/
 │   ├── dispatch-examples.md           # 中英文日常派活 / 监控 / 速读 Prompt 模板

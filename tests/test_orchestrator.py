@@ -13,16 +13,24 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = REPO_ROOT / "skill" / "codex-orchestrator" / "scripts" / "codex_orchestrator.py"
+DASHBOARD_PATH = REPO_ROOT / "skill" / "codex-orchestrator" / "scripts" / "dashboard.py"
 SCHEMA_PATH = REPO_ROOT / "skill" / "codex-orchestrator" / "resources" / "result_schema.json"
 
 spec = importlib.util.spec_from_file_location("codex_orchestrator", SCRIPT_PATH)
 assert spec is not None and spec.loader is not None
 co = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(co)
+
+d_spec = importlib.util.spec_from_file_location("dashboard", DASHBOARD_PATH)
+assert d_spec is not None and d_spec.loader is not None
+dash = importlib.util.module_from_spec(d_spec)
+d_spec.loader.exec_module(dash)
 
 
 class TestCodexOrchestrator(unittest.TestCase):
@@ -237,6 +245,84 @@ class TestCodexOrchestrator(unittest.TestCase):
             finally:
                 co.CODEX_HOME = orig_home
                 co.CODEX_SESSIONS_DIR = orig_sessions
+
+    def test_dashboard_http_api_and_timeline_parsing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            run_dir = td_path / "exec-ui-1"
+            run_dir.mkdir()
+            (run_dir / "prompt_r1.md").write_text("Refactor parser and run tests", encoding="utf-8")
+            (run_dir / "events_r1.jsonl").write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "thread.started", "thread_id": "tid-ui-1"}),
+                        json.dumps(
+                            {
+                                "type": "item.completed",
+                                "item": {
+                                    "type": "command_execution",
+                                    "command": "pytest -q",
+                                    "aggregated_output": "3 passed",
+                                    "exit_code": 0,
+                                    "status": "completed",
+                                },
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "type": "item.completed",
+                                "item": {
+                                    "type": "agent_message",
+                                    "text": "Completed refactor; all 3 tests pass.",
+                                },
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (run_dir / "last_msg_r1.md").write_text("Completed refactor; all 3 tests pass.", encoding="utf-8")
+            co.atomic_write_json(
+                run_dir / "meta.json",
+                {
+                    "task_id": "exec-ui-1",
+                    "mode": "exec",
+                    "status": "completed",
+                    "round": 1,
+                    "max_rounds": 3,
+                    "check_interval_min": 20,
+                    "thread_id": "tid-ui-1",
+                    "repo": str(td_path),
+                    "events_file": str(run_dir / "events_r1.jsonl"),
+                    "updated_at": co.utc_now_iso(),
+                },
+            )
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), dash.make_handler(td_path))
+            port = server.server_address[1]
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as resp:
+                    html = resp.read().decode("utf-8")
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("Codex Orchestrator", html)
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs") as resp:
+                    runs = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(len(runs["runs"]), 1)
+                    self.assertEqual(runs["runs"][0]["task_id"], "exec-ui-1")
+
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/exec-ui-1") as resp:
+                    detail = json.loads(resp.read().decode("utf-8"))
+                    kinds = [it["kind"] for it in detail["timeline"]["items"]]
+                    self.assertIn("user_prompt", kinds)
+                    self.assertIn("command", kinds)
+                    self.assertIn("assistant", kinds)
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

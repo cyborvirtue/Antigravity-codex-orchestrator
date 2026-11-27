@@ -110,7 +110,7 @@ if [[ "$USE_SYMLINK" == "true" ]]; then
   echo "Symlinked $TARGET_DIR -> $SKILL_SRC"
 else
   cp -R "$SKILL_SRC" "$TARGET_DIR"
-  chmod +x "$TARGET_DIR/scripts/codex_orchestrator.py"
+  chmod +x "$TARGET_DIR/scripts/codex_orchestrator.py" "$TARGET_DIR/scripts/dashboard.py"
   echo "Installed $SKILL_NAME to $TARGET_DIR"
 fi
 
@@ -127,5 +127,6 @@ echo ""
 echo "Quick test:"
 echo "  python3 \"$TARGET_DIR/scripts/codex_orchestrator.py\" --help"
 echo "  python3 \"$TARGET_DIR/scripts/codex_orchestrator.py\" list-threads --limit 5"
+echo "  python3 \"$TARGET_DIR/scripts/codex_orchestrator.py\" dashboard --open"
 echo ""
 echo "Restart or open a new agent session so the newly installed skill is discovered."

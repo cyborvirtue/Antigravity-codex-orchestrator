@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codex Orchestrator Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --bg-elev: #121722;
+      --bg-card: #161c29;
+      --bg-hover: #1d2536;
+      --border: #252f42;
+      --text: #e6ecf5;
+      --text-muted: #8b98b0;
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.16);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.15);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --red: #f43f5e;
+      --red-soft: rgba(244, 63, 94, 0.15);
+      --user-bg: #1e293b;
+      --code-bg: #090c12;
+      --shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
+      --radius: 12px;
+      --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif;
+    }
+
+    body.light {
+      --bg: #f5f7fb;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-hover: #eef2f8;
+      --border: #dfe5f0;
+      --text: #141b29;
+      --text-muted: #5d6b82;
+      --accent: #4f46e5;
+      --accent-soft: rgba(79, 70, 229, 0.11);
+      --user-bg: #eef2ff;
+      --code-bg: #f1f5f9;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-elev);
+      border-right: 1px solid var(--border);
+      min-height: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 650;
+      font-size: 14.5px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    .icon-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 8px;
+      padding: 5px 9px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+    .icon-btn:hover { color: var(--text); background: var(--bg-hover); }
+    .icon-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 10px 12px 6px;
+    }
+    .tab-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-weight: 600;
+      font-size: 12.5px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { background: var(--bg-hover); color: var(--text); }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(99, 102, 241, 0.35);
+    }
+
+    .search-box {
+      padding: 6px 12px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .search-input {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+
+    .list-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+
+    .list-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      margin-bottom: 6px;
+      transition: all 0.14s ease;
+    }
+    .list-item:hover { background: var(--bg-hover); }
+    .list-item.selected {
+      background: var(--bg-card);
+      border-color: var(--accent);
+      box-shadow: var(--shadow);
+    }
+
+    .item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .item-title {
+      font-weight: 600;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .item-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .item-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+      flex-wrap: wrap;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .badge-healthy, .badge-completed, .badge-idle {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+    .badge-running {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .badge-long {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+    .badge-err {
+      background: var(--red-soft);
+      color: var(--red);
+    }
+    .badge-neutral {
+      background: var(--bg-hover);
+      color: var(--text-muted);
+    }
+
+    .pulse {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: pulse 1.4s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.75); }
+    }
+
+    /* Main Pane */
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg);
+    }
+
+    .header {
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .header-title {
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .header-path {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill-group {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .pill {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+    }
+    .pill.active {
+      background: var(--bg-card);
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+    }
+
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 26px 40px;
+    }
+
+    .stream {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Message Cards */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-user {
+      background: var(--user-bg);
+      border-color: rgba(99, 102, 241, 0.35);
+    }
+
+    .card-error {
+      border-color: rgba(244, 63, 94, 0.5);
+      background: var(--red-soft);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .card-role {
+      font-weight: 650;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .msg-body {
+      font-size: 13.8px;
+      word-break: break-word;
+    }
+    .msg-body p { margin: 0 0 8px; }
+    .msg-body p:last-child { margin-bottom: 0; }
+    .msg-body h1, .msg-body h2, .msg-body h3 {
+      margin: 10px 0 6px;
+      font-size: 14.5px;
+      font-weight: 650;
+    }
+    .msg-body ul, .msg-body ol { margin: 4px 0 8px; padding-left: 20px; }
+    .msg-body code {
+      font-family: var(--mono);
+      font-size: 12.2px;
+      background: var(--code-bg);
+      padding: 1.5px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+    .msg-body pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 11px 13px;
+      overflow-x: auto;
+      margin: 8px 0;
+    }
+    .msg-body pre code {
+      border: none;
+      padding: 0;
+      background: transparent;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    details.fold-card {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    details.fold-card summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 9px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      user-select: none;
+    }
+    details.fold-card summary:hover { background: var(--bg-hover); color: var(--text); }
+    details.fold-card summary::-webkit-details-marker { display: none; }
+
+    .fold-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fold-body {
+      border-top: 1px solid var(--border);
+      padding: 10px 13px;
+      background: var(--code-bg);
+      font-family: var(--mono);
+      font-size: 11.8px;
+      white-space: pre-wrap;
+      overflow-x: auto;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .summary-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+    }
+    .summary-box h4 {
+      margin: 0 0 6px;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .empty-state {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 40px;
+      gap: 10px;
+    }
+    .empty-state h2 { margin: 0; font-size: 17px; color: var(--text); }
+    .empty-state code {
+      font-family: var(--mono);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      box-shadow: var(--shadow);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.18s ease;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 820px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { height: 38vh; border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title">
+          <span class="brand-dot"></span>
+          <span>Codex Orchestrator</span>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button id="liveBtn" class="icon-btn active" title="每 2 秒自动刷新">Live</button>
+          <button id="themeBtn" class="icon-btn" title="切换明暗主题">◐</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="runs">子进程任务 <span id="runsCount"></span></button>
+        <button class="tab-btn" data-tab="threads">全部会话 <span id="threadsCount"></span></button>
+      </div>
+
+      <div class="search-box">
+        <input id="searchInput" class="search-input" placeholder="筛选任务 ID、项目名、标题..." />
+      </div>
+
+      <div id="listContainer" class="list-scroll"></div>
+    </aside>
+
+    <main class="main">
+      <div id="headerBar" class="header" style="display:none;"></div>
+      <div id="contentArea" class="content">
+        <div class="empty-state">
+          <h2>选择一个 Codex 子进程或会话</h2>
+          <p>点击左侧任意运行中或历史任务，即可实时查看聊天输出、工具命令执行与 Git 改动。</p>
+          <code>codex_orchestrator.py exec-run --repo /path/to/repo --prompt "..."</code>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const state = {
+      tab: "runs",
+      runs: [],
+      threads: [],
+      selectedKey: null, // { type: 'run'|'thread', id, round }
+      filter: "all",     // all | chat | tools | diff | raw
+      search: "",
+      live: true,
+      detail: null,
+      lastDetailHash: "",
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 1800);
+    }
+
+    function copyText(text, label) {
+      navigator.clipboard?.writeText(text).then(() => showToast(`已复制 ${label}`)).catch(() => {
+        showToast("复制失败，请手动复制");
+      });
+    }
+
+    // Minimal safe Markdown renderer (HTML escaped first)
+    function renderMd(raw) {
+      const text = String(raw || "");
+      const codeBlocks = [];
+      let safe = esc(text).replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<pre><code>${code}</code></pre>`);
+        return `@@CODEBLOCK_${idx}@@`;
+      });
+
+      const lines = safe.split("\n");
+      let html = "";
+      let inUl = false;
+      for (const ln of lines) {
+        if (/^@@CODEBLOCK_\d+@@$/.test(ln.trim())) {
+          if (inUl) { html += "</ul>"; inUl = false; }
+          html += ln.trim();
+          continue;
+        }
+        const h = ln.match(/^(#{1,3})\s+(.*)$/);
+        if (h) {
+          if (inUl) { html += "</ul>"; inUl = false; }
+          const lvl = h[1].length;
+          html += `<h${lvl}>${inlineMd(h[2])}</h${lvl}>`;
+          continue;
+        }
+        const li = ln.match(/^\s*[-*]\s+(.*)$/);
+        if (li) {
+          if (!inUl) { html += "<ul>"; inUl = true; }
+          html += `<li>${inlineMd(li[1])}</li>`;
+          continue;
+        }
+        if (inUl) { html += "</ul>"; inUl = false; }
+        if (ln.trim() === "") {
+          html += "";
+        } else {
+          html += `<p>${inlineMd(ln)}</p>`;
+        }
+      }
+      if (inUl) html += "</ul>";
+      codeBlocks.forEach((blk, idx) => {
+        html = html.replace(`@@CODEBLOCK_${idx}@@`, blk);
+      });
+      return html;
+    }
+
+    function inlineMd(s) {
+      return s
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    }
+
+    function badgeHtml(healthOrState) {
+      const h = String(healthOrState || "").toUpperCase();
+      if (h === "HEALTHY" || h === "RUNNING") {
+        return `<span class="badge badge-running"><span class="pulse"></span>${esc(h)}</span>`;
+      }
+      if (h === "COMPLETED" || h === "IDLE") {
+        return `<span class="badge badge-completed">${esc(h)}</span>`;
+      }
+      if (h === "LONG_RUNNING") {
+        return `<span class="badge badge-long"><span class="pulse"></span>${esc(h)}</span>`;
+      }
+      if (["STUCK_OR_IDLE", "LOOPING_ERROR", "DEAD_PROCESS", "FAILED", "WATCHER_STOPPED", "TIMEOUT"].includes(h)) {
+        return `<span class="badge badge-err">${esc(h)}</span>`;
+      }
+      return `<span class="badge badge-neutral">${esc(h || "UNKNOWN")}</span>`;
+    }
+
+    function fmtIdle(sec) {
+      if (sec == null) return "";
+      if (sec < 60) return `${sec}s 前`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}m 前`;
+      return `${Math.floor(sec / 3600)}h 前`;
+    }
+
+    function fmtTs(ts) {
+      if (!ts) return "";
+      try {
+        const d = new Date(ts);
+        if (isNaN(d.getTime())) return ts;
+        return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      } catch {
+        return ts;
+      }
+    }
+
+    function renderSidebar() {
+      const q = state.search.trim().toLowerCase();
+      $("runsCount").textContent = state.runs.length ? `(${state.runs.length})` : "";
+      $("threadsCount").textContent = state.threads.length ? `(${state.threads.length})` : "";
+
+      const container = $("listContainer");
+      if (state.tab === "runs") {
+        const filtered = state.runs.filter((r) => {
+          if (!q) return true;
+          return (
+            (r.task_id || "").toLowerCase().includes(q) ||
+            (r.repo_name || "").toLowerCase().includes(q) ||
+            (r.prompt_preview || "").toLowerCase().includes(q) ||
+            (r.health || "").toLowerCase().includes(q)
+          );
+        });
+        if (!filtered.length) {
+          container.innerHTML = `<div style="padding:20px;color:var(--text-muted);font-size:12.5px;text-align:center;">
+            暂无已派发的子进程任务。<br/><br/>你可以切换到右侧「全部会话」浏览已有 Codex 会话，或先用 <code>exec-run</code> 派发一个任务。
+          </div>`;
+          return;
+        }
+        container.innerHTML = filtered.map((r) => {
+          const sel = state.selectedKey?.type === "run" && state.selectedKey.id === r.task_id ? "selected" : "";
+          return `
+            <div class="list-item ${sel}" data-type="run" data-id="${esc(r.task_id)}">
+              <div class="item-top">
+                <div class="item-title">${esc(r.repo_name || r.task_id)}</div>
+                ${badgeHtml(r.health)}
+              </div>
+              <div class="item-sub">${esc(r.prompt_preview || r.task_id)}</div>
+              <div class="item-meta">
+                <span class="badge badge-neutral">${esc(r.mode)}</span>
+                <span>r${esc(r.round)}/${esc(r.max_rounds)}</span>
+                <span>${esc(fmtIdle(r.idle_seconds))}</span>
+              </div>
+            </div>
+          `;
+        }).join("");
+      } else {
+        const filtered = state.threads.filter((t) => {
+          if (!q) return true;
+          return (
+            (t.id || "").toLowerCase().includes(q) ||
+            (t.title || "").toLowerCase().includes(q) ||
+            (t.cwd_name || "").toLowerCase().includes(q) ||
+            (t.source || "").toLowerCase().includes(q)
+          );
+        });
+        if (!filtered.length) {
+          container.innerHTML = `<div style="padding:20px;color:var(--text-muted);font-size:12.5px;text-align:center;">未找到本地 Codex 会话。</div>`;
+          return;
+        }
+        container.innerHTML = filtered.map((t) => {
+          const sel = state.selectedKey?.type === "thread" && state.selectedKey.id === t.id ? "selected" : "";
+          return `
+            <div class="list-item ${sel}" data-type="thread" data-id="${esc(t.id)}">
+              <div class="item-top">
+                <div class="item-title">${esc(t.title || t.id)}</div>
+                <span class="badge badge-neutral">${esc(t.source)}</span>
+              </div>
+              <div class="item-sub">${esc(t.cwd_name || t.cwd)}</div>
+              <div class="item-meta">
+                <span>${esc(t.updated_at)}</span>
+                ${t.model ? `<span>${esc(t.model)}</span>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+
+    function renderItemsList(items) {
+      const f = state.filter;
+      const filtered = items.filter((it) => {
+        if (f === "chat") return it.kind === "user_prompt" || it.kind === "assistant" || it.kind === "error";
+        if (f === "tools") return it.kind === "command" || it.kind === "file_change" || it.kind === "reasoning" || it.kind === "error";
+        return true;
+      });
+      if (!filtered.length) {
+        return `<div class="card" style="color:var(--text-muted);text-align:center;">当前筛选下暂无输出记录，等待 Codex 推进...</div>`;
+      }
+      return filtered.map((it) => {
+        if (it.kind === "user_prompt") {
+          return `
+            <div class="card card-user">
+              <div class="card-header">
+                <span class="card-role">🧑‍💻 ${esc(it.title || "Prompt")}</span>
+                <span>${esc(fmtTs(it.timestamp))}</span>
+              </div>
+              <div class="msg-body">${renderMd(it.text)}</div>
+            </div>
+          `;
+        }
+        if (it.kind === "assistant") {
+          return `
+            <div class="card">
+              <div class="card-header">
+                <span class="card-role">🤖 ${esc(it.title || "Codex")}</span>
+                <span>${esc(fmtTs(it.timestamp))}</span>
+              </div>
+              <div class="msg-body">${renderMd(it.text)}</div>
+            </div>
+          `;
+        }
+        if (it.kind === "error") {
+          return `
+            <div class="card card-error">
+              <div class="card-header">
+                <span class="card-role">❌ ${esc(it.title || "Error")}</span>
+                <span>${esc(fmtTs(it.timestamp))}</span>
+              </div>
+              <div class="msg-body"><pre><code>${esc(it.text)}</code></pre></div>
+            </div>
+          `;
+        }
+        if (it.kind === "reasoning") {
+          return `
+            <details class="fold-card">
+              <summary>
+                <span class="fold-title">🧠 思考过程 · ${esc((it.text || "").replace(/\n/g, " ").slice(0, 80))}</span>
+                <span>${esc(fmtTs(it.timestamp))}</span>
+              </summary>
+              <div class="fold-body">${esc(it.text)}</div>
+            </details>
+          `;
+        }
+        if (it.kind === "command") {
+          const rc = it.exit_code;
+          const rcBadge = rc === 0
+            ? `<span class="badge badge-completed">rc=0</span>`
+            : (rc != null ? `<span class="badge badge-err">rc=${esc(rc)}</span>` : `<span class="badge badge-neutral">${esc(it.status || "tool")}</span>`);
+          const bodyText = [it.command ? `$ ${it.command}` : "", it.output || ""].filter(Boolean).join("\n\n");
+          return `
+            <details class="fold-card">
+              <summary>
+                <span class="fold-title">⚡ ${esc(it.title || it.command || "Command")}</span>
+                <span style="display:flex;align-items:center;gap:6px;">${rcBadge}<span>${esc(fmtTs(it.timestamp))}</span></span>
+              </summary>
+              <div class="fold-body">${esc(bodyText || "(无输出)")}</div>
+            </details>
+          `;
+        }
+        if (it.kind === "file_change") {
+          return `
+            <details class="fold-card" open>
+              <summary>
+                <span class="fold-title">📝 ${esc(it.title || "File Changes")}</span>
+                <span>${esc(fmtTs(it.timestamp))}</span>
+              </summary>
+              <div class="fold-body">${esc(it.text)}</div>
+            </details>
+          `;
+        }
+        return `
+          <div style="font-size:11.5px;color:var(--text-muted);text-align:center;padding:2px 0;">
+            ${esc(it.title)}${it.text ? ` · ${esc(it.text)}` : ""}${it.timestamp ? ` (${esc(fmtTs(it.timestamp))})` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderDetail() {
+      const d = state.detail;
+      if (!d || !state.selectedKey) return;
+      const header = $("headerBar");
+      const content = $("contentArea");
+      header.style.display = "flex";
+
+      if (state.selectedKey.type === "run") {
+        const m = d.meta;
+        const roundBtns = (d.available_rounds || [1]).map((rn) =>
+          `<button class="pill ${rn === d.selected_round ? "active" : ""}" data-round="${rn}">Round ${rn}</button>`
+        ).join("");
+        const filterBtns = [
+          ["all", "全部"],
+          ["chat", "仅对话"],
+          ["tools", "命令/思考"],
+          ["diff", `Git Diff${d.git?.changed_count ? ` (${d.git.changed_count})` : ""}`],
+          ["raw", "原始日志"],
+        ].map(([k, lbl]) =>
+          `<button class="pill ${state.filter === k ? "active" : ""}" data-filter="${k}">${lbl}</button>`
+        ).join("");
+
+        header.innerHTML = `
+          <div class="header-row">
+            <div>
+              <div class="header-title">
+                <span>${esc(m.task_id)}</span>
+                ${badgeHtml(m.status === "running" ? (d.wrapper_pid_alive || d.child_pid_alive ? "RUNNING" : "DEAD_PROCESS") : m.status)}
+                <span class="badge badge-neutral">${esc(m.mode)}</span>
+              </div>
+              <div class="header-path">${esc(m.repo)} ${m.thread_id ? `· thread: ${esc(m.thread_id)}` : ""}</div>
+            </div>
+            <div class="toolbar">
+              ${d.resume_cli_cmd ? `<button class="icon-btn" id="copyResumeBtn">复制 codex resume</button>` : ""}
+              ${d.deeplink ? `<button class="icon-btn" id="copyLinkBtn">复制 codex:// 链接</button>` : ""}
+            </div>
+          </div>
+          <div class="header-row">
+            <div class="pill-group">${filterBtns}</div>
+            <div class="pill-group">${roundBtns}</div>
+          </div>
+        `;
+
+        if ($("copyResumeBtn")) $("copyResumeBtn").onclick = () => copyText(d.resume_cli_cmd, "codex resume 命令");
+        if ($("copyLinkBtn")) $("copyLinkBtn").onclick = () => copyText(d.deeplink, "codex:// 链接");
+
+        const tl = d.timeline;
+        if (state.filter === "diff") {
+          const stat = (d.git?.status_preview || []).join("\n");
+          content.innerHTML = `<div class="stream">
+            <div class="card">
+              <div class="card-header"><span class="card-role">Git Status</span><span>${d.git?.changed_count || 0} 项改动</span></div>
+              <div class="fold-body" style="border:none;border-radius:8px;">${esc(stat || "(工作区干净或非 Git 仓库)")}</div>
+            </div>
+            <div class="card">
+              <div class="card-header"><span class="card-role">Git Diff</span></div>
+              <div class="fold-body" style="border:none;border-radius:8px;max-height:600px;">${esc(d.git_diff || "(无未提交 diff)")}</div>
+            </div>
+          </div>`;
+        } else if (state.filter === "raw") {
+          content.innerHTML = `<div class="stream">
+            <div class="card">
+              <div class="card-header"><span class="card-role">events_r${d.selected_round}.jsonl (尾部)</span></div>
+              <div class="fold-body" style="border:none;border-radius:8px;max-height:500px;">${esc(tl.raw_tail || "(暂无事件)")}</div>
+            </div>
+            ${tl.stderr_tail ? `<div class="card"><div class="card-header"><span class="card-role">stderr_r${d.selected_round}.log</span></div><div class="fold-body" style="border:none;border-radius:8px;">${esc(tl.stderr_tail)}</div></div>` : ""}
+          </div>`;
+        } else {
+          let finalCard = "";
+          if (tl.structured_last_message) {
+            const sm = tl.structured_last_message;
+            finalCard = `
+              <div class="card" style="border-color:var(--accent);">
+                <div class="card-header">
+                  <span class="card-role">✅ 结构化最终报告</span>
+                  ${badgeHtml(sm.status)}
+                </div>
+                <div class="msg-body">${renderMd(sm.summary)}</div>
+                <div class="summary-grid">
+                  <div class="summary-box"><h4>改动文件</h4>${esc((sm.changed_files || []).join("\n") || "无")}</div>
+                  <div class="summary-box"><h4>验证结果</h4>${esc((sm.verification || []).join("\n") || "无")}</div>
+                  <div class="summary-box"><h4>阻塞/风险</h4>${esc((sm.blockers || []).join("\n") || "无")}</div>
+                </div>
+              </div>`;
+          }
+          content.innerHTML = `<div class="stream">${renderItemsList(tl.items || [])}${finalCard}</div>`;
+        }
+      } else {
+        // Thread view
+        const filterBtns = [
+          ["all", "全部"],
+          ["chat", "仅对话"],
+          ["tools", "命令/思考"],
+        ].map(([k, lbl]) =>
+          `<button class="pill ${state.filter === k ? "active" : ""}" data-filter="${k}">${lbl}</button>`
+        ).join("");
+
+        header.innerHTML = `
+          <div class="header-row">
+            <div>
+              <div class="header-title">
+                <span>${esc(d.title || d.thread_id)}</span>
+                ${badgeHtml(d.turn_state)}
+                <span class="badge badge-neutral">${esc(d.source)}</span>
+              </div>
+              <div class="header-path">${esc(d.cwd)} · ${d.turns_completed}/${d.turns_started} turns · ${esc(d.model || "")}</div>
+            </div>
+            <div class="toolbar">
+              <button class="icon-btn" id="copyResumeBtn">复制 codex resume</button>
+              <button class="icon-btn" id="copyLinkBtn">复制 codex:// 链接</button>
+            </div>
+          </div>
+          <div class="header-row">
+            <div class="pill-group">${filterBtns}</div>
+          </div>
+        `;
+        $("copyResumeBtn").onclick = () => copyText(d.resume_cli_cmd, "codex resume 命令");
+        $("copyLinkBtn").onclick = () => copyText(d.deeplink, "codex:// 链接");
+        content.innerHTML = `<div class="stream">${renderItemsList(d.items || [])}</div>`;
+      }
+    }
+
+    async function fetchLists() {
+      const [rRes, tRes] = await Promise.all([
+        fetch("/api/runs").then((r) => r.json()).catch(() => ({ runs: [] })),
+        fetch("/api/threads").then((r) => r.json()).catch(() => ({ threads: [] })),
+      ]);
+      state.runs = rRes.runs || [];
+      state.threads = tRes.threads || [];
+      if (!state.selectedKey) {
+        if (state.runs.length) {
+          state.selectedKey = { type: "run", id: state.runs[0].task_id, round: null };
+        } else if (state.threads.length) {
+          state.tab = "threads";
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "threads"));
+          state.selectedKey = { type: "thread", id: state.threads[0].id };
+        }
+      }
+      renderSidebar();
+    }
+
+    async function fetchDetail(force = false) {
+      if (!state.selectedKey) return;
+      const { type, id, round } = state.selectedKey;
+      const url = type === "run"
+        ? `/api/runs/${encodeURIComponent(id)}${round ? `?round=${round}` : ""}`
+        : `/api/threads/${encodeURIComponent(id)}?last=60`;
+      const data = await fetch(url).then((r) => r.ok ? r.json() : null).catch(() => null);
+      if (!data) return;
+      const hash = JSON.stringify(data).length + ":" + (data.meta?.updated_at || data.last_event_at || "") + ":" + state.filter + ":" + (data.selected_round || "");
+      if (!force && hash === state.lastDetailHash) return;
+      state.lastDetailHash = hash;
+      state.detail = data;
+      renderDetail();
+    }
+
+    // Event delegation
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.tab = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderSidebar();
+      });
+    });
+
+    $("searchInput").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      renderSidebar();
+    });
+
+    $("listContainer").addEventListener("click", (e) => {
+      const item = e.target.closest(".list-item");
+      if (!item) return;
+      const type = item.dataset.type;
+      const id = item.dataset.id;
+      state.selectedKey = { type, id, round: null };
+      if (type === "thread" && (state.filter === "diff" || state.filter === "raw")) {
+        state.filter = "all";
+      }
+      state.lastDetailHash = "";
+      renderSidebar();
+      fetchDetail(true);
+    });
+
+    $("headerBar").addEventListener("click", (e) => {
+      const fBtn = e.target.closest("[data-filter]");
+      if (fBtn) {
+        state.filter = fBtn.dataset.filter;
+        renderDetail();
+        return;
+      }
+      const rBtn = e.target.closest("[data-round]");
+      if (rBtn && state.selectedKey?.type === "run") {
+        state.selectedKey.round = parseInt(rBtn.dataset.round, 10);
+        state.lastDetailHash = "";
+        fetchDetail(true);
+      }
+    });
+
+    $("liveBtn").addEventListener("click", () => {
+      state.live = !state.live;
+      $("liveBtn").classList.toggle("active", state.live);
+      showToast(state.live ? "已开启自动刷新 (2s)" : "已暂停自动刷新");
+    });
+
+    $("themeBtn").addEventListener("click", () => {
+      document.body.classList.toggle("light");
+      localStorage.setItem("codex_orch_theme", document.body.classList.contains("light") ? "light" : "dark");
+    });
+
+    if (localStorage.getItem("codex_orch_theme") === "light") {
+      document.body.classList.add("light");
+    }
+
+    async function tick() {
+      if (document.hidden || !state.live) return;
+      await fetchLists();
+      await fetchDetail(false);
+    }
+
+    (async () => {
+      await fetchLists();
+      await fetchDetail(true);
+      setInterval(tick, 2000);
+    })();
+  </script>
+</body>
+</html>

@@ -20,6 +20,7 @@ Ad-hoc "let two AIs write a local socket script + `codex queue`" setups break fr
   - `queue-run` (live in both Codex App & CLI): dispatches via `codex queue`, checks stderr for silent resume warnings, and watches the thread's rollout JSONL via OS file events (`kqueue` on macOS, portable fallback on Linux) until Codex writes system-level `event_msg: task_complete` — **no LLM callback scripts required**.
 - **Configurable Watchdog**: defaults to **20 minutes** (override per task, e.g. `10m`/`15m`) with selectable reporting (`always` brief update vs `only-on-issue` silent monitoring).
 - **Instant `codex://threads/<uuid>` reading**: paste a Codex App deeplink to inspect recent turns, tool usage, and live running state in under a second.
+- **Built-in lightweight visual dashboard (`dashboard`)**: zero-dependency local web UI (`127.0.0.1`) to click into every Codex sub-process and read its live chat output, collapsible reasoning/tool commands, multi-round history, and `git diff`.
 - **Git-clean workspaces**: orchestration state lives in `~/.gemini/antigravity/codex-runs/<task_id>/` by default.
 
 ---
@@ -56,6 +57,7 @@ python3 "$SCRIPT" read-thread "codex://threads/<uuid>" --last-messages 12 --incl
 python3 "$SCRIPT" exec-run --repo /path/to/repo --prompt "Implement feature X and run pytest"
 python3 "$SCRIPT" queue-run --thread-id "codex://threads/<uuid>" --prompt "Add regression tests"
 python3 "$SCRIPT" inspect --task-id <task_id>
+python3 "$SCRIPT" dashboard --open
 python3 "$SCRIPT" list-runs
 ```
 

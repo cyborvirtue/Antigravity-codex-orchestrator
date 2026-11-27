@@ -1179,6 +1179,19 @@ def cmd_read_thread(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    script_dir = Path(__file__).resolve().parent
+    if str(script_dir) not in sys.path:
+        sys.path.insert(0, str(script_dir))
+    import dashboard  # noqa: E402
+
+    return dashboard.serve_dashboard(
+        state_root=Path(args.state_root).expanduser().resolve(),
+        port=args.port,
+        open_browser=args.open,
+    )
+
+
 def cmd_list_runs(args: argparse.Namespace) -> int:
     state_root = Path(args.state_root).expanduser().resolve()
     if not state_root.exists():
@@ -1294,6 +1307,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rt.add_argument("--include-env", action="store_true", help="Include injected <environment_context> / AGENTS boilerplate.")
     p_rt.add_argument("--json", action="store_true")
     p_rt.set_defaults(func=cmd_read_thread)
+
+    p_db = sub.add_parser("dashboard", help="Launch the lightweight local web dashboard to view sub-process chats live.")
+    p_db.add_argument("--port", type=int, default=8765, help="Localhost port (default: 8765).")
+    p_db.add_argument("--open", action="store_true", help="Automatically open the dashboard in your default browser.")
+    p_db.set_defaults(func=cmd_dashboard)
 
     p_lr = sub.add_parser("list-runs", help="List recent orchestrated Codex runs.")
     p_lr.add_argument("--limit", type=int, default=15)

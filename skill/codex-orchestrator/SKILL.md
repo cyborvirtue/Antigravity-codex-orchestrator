@@ -15,6 +15,7 @@ description: >-
 Coordinate an orchestrator agent (planning, watchdog monitoring, independent review) with local OpenAI Codex (execution) using zero-polling event-driven wakeups.
 
 - Helper script: [codex_orchestrator.py](./scripts/codex_orchestrator.py)
+- Local web dashboard: [dashboard.py](./scripts/dashboard.py) & [dashboard.html](./resources/dashboard.html)
 - Optional structured output schema: [result_schema.json](./resources/result_schema.json)
 - Default state directory: `~/.gemini/antigravity/codex-runs/<task_id>/` (override via `CODEX_ORCH_STATE_DIR`; keeps target repositories git-clean).
 
@@ -58,6 +59,13 @@ Use `--last-messages 0 --max-chars 0` only when full untruncated history is need
 - Runs `codex queue --thread <thread_id> --message ... --resume` via `queue-run`, then blocks on macOS `kqueue` (with portable fallback) watching the thread's rollout JSONL until `event_msg: task_complete` — **zero polling and no reliance on LLM callback scripts**.
 - **Visibility**: Runs inside a native `vscode`/`cli` thread on the shared daemon, so progress and history appear live in **both Codex Desktop App and Codex CLI** (`codex agents` / `codex resume`).
 - **Requirement**: Needs an existing App/CLI `thread_id` (or `codex://threads/<uuid>`). If none is supplied, run `list-threads --cwd <repo>` and ask the user to pick or open a thread in Codex App/CLI.
+
+### D. Lightweight Visual Dashboard (`dashboard`)
+Whenever the user wants to visually browse live sub-process chat outputs, tool commands, thinking blocks, or recent Codex sessions in a browser (bound strictly to `127.0.0.1`, zero external dependencies), launch:
+```bash
+python3 <SKILL_DIR>/scripts/codex_orchestrator.py dashboard --port 8765 --open
+```
+Run as a daemon (`IsDaemon: true`) if the user wants the dashboard to stay open across tasks.
 
 ---
 
